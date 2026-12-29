@@ -41,12 +41,33 @@ pub fn set_autostart(on: bool) -> Result<()> {
             _ => Ok(()),
         };
     }
-    let text = format!(
-        "[Desktop Entry]\nType=Application\nName=OpenRedMouse\nExec={} --hidden\nIcon=openredmouse\n",
-        quote_exec(&program())
-    );
     fs::create_dir_all(config_home().join("autostart")).map_err(Error::file)?;
-    fs::write(&file, text).map_err(Error::file)
+    fs::write(&file, autostart_entry(&program())).map_err(Error::file)
+}
+
+/// `TryExec` has the session skip the entry once the program is gone.
+fn autostart_entry(program: &str) -> String {
+    format!(
+        "[Desktop Entry]\nType=Application\nName=OpenRedMouse\nTryExec={}\nExec={} --hidden\nIcon=openredmouse\n",
+        program.replace('\\', r"\\").replace('\n', r"\n"),
+        quote_exec(program)
+    )
+}
+
+/// A new AppImage often has another name: an entry left without its program gets this one.
+pub fn repair_autostart() {
+    let entry = fs::read_to_string(autostart_file()).unwrap_or_default();
+    if names_missing_program(&entry) {
+        if let Err(e) = set_autostart(true) {
+            eprintln!("[openredmouse] autostart: {e}");
+        }
+    }
+}
+
+/// Leaves alone a path with escapes in it.
+fn names_missing_program(entry: &str) -> bool {
+    let program = entry.lines().find_map(|line| line.strip_prefix("TryExec="));
+    program.is_some_and(|p| p.starts_with('/') && !p.contains('\\') && !Path::new(p).exists())
 }
 
 /// The command to start this program again: its AppImage if it runs from one.
@@ -72,6 +93,7 @@ fn quote_exec(path: &str) -> String {
         match c {
             '"' | '`' | '$' => out.extend(['\\', '\\', c]),
             '\\' => out.push_str("\\\\\\\\"),
+            '\n' => out.push_str("\\n"),
             '%' => out.push_str("%%"),
             c => out.push(c),
         }
@@ -85,8 +107,9 @@ pub fn notify(title: &str, text: &str) {
     let child = Command::new("notify-send")
         .args(["--app-name=OpenRedMouse", "--icon=battery-low", title, text])
         .spawn();
-    if let Ok(mut child) = child {
-        std::thread::spawn(move || child.wait());
+    match child {
+        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+        Err(e) => eprintln!("[openredmouse] notify-send: {e}"),
     }
 }
 
@@ -102,6 +125,23 @@ mod tests {
         );
         assert_eq!(quote_exec("/a b/100%$x"), r#""/a b/100%%\\$x""#);
         assert_eq!(quote_exec(r"/a\b"), r#""/a\\\\b""#);
+        assert_eq!(quote_exec("/a\nb"), r#""/a\nb""#);
+    }
+
+    #[test]
+    fn autostart_after_an_update() {
+        let there = std::env::current_exe().unwrap();
+        let entry = autostart_entry(there.to_str().unwrap());
+        assert!(!names_missing_program(&entry));
+        let gone = autostart_entry("/nowhere/OpenRedMouse_0.1.0 (1).AppImage");
+        assert!(gone.contains("\nTryExec=/nowhere/OpenRedMouse_0.1.0 (1).AppImage\n"));
+        assert!(names_missing_program(&gone));
+        assert!(
+            !names_missing_program(&autostart_entry("openredmouse")),
+            "in the PATH"
+        );
+        assert!(!names_missing_program(""), "no entry");
+        assert_eq!(autostart_entry("/a\nExec=b").lines().count(), 6, "nothing added");
     }
 
     #[test]

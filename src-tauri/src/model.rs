@@ -83,6 +83,9 @@ pub struct Macro {
     pub slot: u8,
     pub name: String,
     pub events: Vec<Event>,
+    /// The bytes of a macro this program cannot read, kept as they are. It has no events then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw: Option<Vec<u8>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -101,6 +104,48 @@ pub struct Event {
     pub code: u16,
     /// Pause after the event, in milliseconds.
     pub delay: u16,
+}
+
+impl Kind {
+    fn code(self, down: bool) -> u8 {
+        let pressed = match self {
+            Kind::Modifier => EV_MODIFIER,
+            Kind::Key => EV_KEY,
+            Kind::Media => EV_MEDIA,
+            Kind::Mouse => EV_MOUSE,
+        };
+        if down {
+            pressed
+        } else {
+            release(pressed)
+        }
+    }
+}
+
+impl Action {
+    /// True if the button plays this macro, even when the macro is missing.
+    fn plays(&self, wanted: u8) -> bool {
+        match self {
+            Action::Macro { slot, .. }
+            | Action::Raw {
+                record: [T_MACRO, slot, _],
+                ..
+            } => *slot == wanted,
+            _ => false,
+        }
+    }
+
+    fn is_sequence(&self) -> bool {
+        matches!(
+            self,
+            Action::Key { .. }
+                | Action::Media { .. }
+                | Action::Raw {
+                    record: [T_SEQUENCE, ..],
+                    ..
+                }
+        )
+    }
 }
 
 /// Bytes to store at an address.
@@ -155,15 +200,21 @@ pub fn slots_used(mem: &[u8]) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// The event count in a macro header, if plausible.
-pub fn macro_events(mem: &[u8], slot: usize) -> Option<usize> {
-    let at = ADDR_MACROS + MACRO_SIZE * slot + MACRO_NAME;
-    let n = u16::from_be_bytes([mem[at], mem[at + 1]]) as usize;
-    (1..=MACRO_EVENTS).contains(&n).then_some(n)
+/// The bytes a macro takes from the start of its slot, checksum included. Nothing if the slot is free.
+pub fn macro_length(slot: &[u8]) -> Option<usize> {
+    let &[high, low] = slot.get(MACRO_NAME..MACRO_NAME + 2)? else {
+        return None;
+    };
+    let events = usize::from(u16::from_be_bytes([high, low]));
+    (1..=MACRO_EVENTS)
+        .contains(&events)
+        .then_some(MACRO_NAME + 2 + 5 * events + 1)
 }
 
 pub fn decode(mem: &[u8]) -> Config {
-    let macros: Vec<Macro> = (0..MACRO_COUNT).filter_map(|i| decode_macro(mem, i)).collect();
+    let macros: Vec<Macro> = (0..MACRO_COUNT)
+        .filter_map(|i| decode_macro(i as u8, &mem[ADDR_MACROS + MACRO_SIZE * i..]))
+        .collect();
     let mut levels = [0u16; 5];
     for (i, level) in levels.iter_mut().enumerate() {
         let code = mem[ADDR_DPI + 4 * i];
@@ -261,17 +312,15 @@ fn decode_sequence(slot: &[u8]) -> Option<Action> {
     (encode_action(&action, &[]).ok()?.1? == slot[..2 + 3 * n]).then_some(action)
 }
 
-fn decode_macro(mem: &[u8], slot: usize) -> Option<Macro> {
-    let start = ADDR_MACROS + MACRO_SIZE * slot;
-    let n = macro_events(mem, slot)?;
-    let body = &mem[start + MACRO_NAME..start + MACRO_NAME + 2 + 5 * n];
-    if mem[start + MACRO_NAME + 2 + 5 * n] != ck(body) {
-        return None;
-    }
-    let len = mem[start] as usize;
+/// `bytes` starts with the slot, and may go on after it.
+fn decode_macro(slot: u8, bytes: &[u8]) -> Option<Macro> {
+    let bytes = bytes.get(..macro_length(bytes)?)?;
+    let (body, sum) = bytes[MACRO_NAME..].split_at(bytes.len() - MACRO_NAME - 1);
+    let events = (sum == [ck(body)]).then(|| decode_events(&body[2..])).flatten();
+    let len = bytes[0] as usize;
     let mut name = String::new();
     if len % 2 == 0 && len < MACRO_NAME {
-        let units: Vec<u16> = mem[start + 1..start + 1 + len]
+        let units: Vec<u16> = bytes[1..=len]
             .chunks(2)
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
@@ -280,29 +329,30 @@ fn decode_macro(mem: &[u8], slot: usize) -> Option<Macro> {
     if name.trim().is_empty() {
         name = format!("Macro {}", slot + 1);
     }
-    let events = body[2..]
+    Some(Macro {
+        slot,
+        name,
+        raw: events.is_none().then(|| bytes.to_vec()),
+        events: events.unwrap_or_default(),
+    })
+}
+
+fn decode_events(bytes: &[u8]) -> Option<Vec<Event>> {
+    bytes
         .chunks(5)
         .map(|e| {
-            let kind = match e[0] & 0x0f | 0x80 {
-                EV_MODIFIER => Kind::Modifier,
-                EV_KEY => Kind::Key,
-                EV_MEDIA => Kind::Media,
-                EV_MOUSE => Kind::Mouse,
-                _ => return None,
-            };
+            let kinds = [Kind::Modifier, Kind::Key, Kind::Media, Kind::Mouse];
+            let kind = kinds
+                .into_iter()
+                .find(|k| [k.code(true), k.code(false)].contains(&e[0]))?;
             Some(Event {
-                down: e[0] & 0x80 != 0,
+                down: e[0] == kind.code(true),
                 kind,
                 code: u16::from_le_bytes([e[1], e[2]]),
                 delay: u16::from_be_bytes([e[3], e[4]]),
             })
         })
-        .collect::<Option<Vec<_>>>()?;
-    Some(Macro {
-        slot: slot as u8,
-        name,
-        events,
-    })
+        .collect()
 }
 
 // ---------------------------------------------------------------- encoding
@@ -325,8 +375,8 @@ fn is_left_click(action: Option<&Action>) -> bool {
 }
 
 /// Everything is checked before the first write. The order matters if the mouse is unplugged half-way:
-/// macros and key sequences come before the buttons using them, and a button gains the left click
-/// before another one loses it.
+/// a button is disabled while what it plays is rewritten, macros and key sequences come before the
+/// buttons using them, and a button gains the left click before another one loses it.
 fn plan(config: &Config, current: Option<&Config>) -> Result<Vec<Write>> {
     if config.buttons.len() != BUTTONS.len() || BUTTONS.iter().any(|(b, _)| !config.buttons.contains_key(*b))
     {
@@ -338,34 +388,47 @@ fn plan(config: &Config, current: Option<&Config>) -> Result<Vec<Write>> {
         return Err(Error::invalid("No button does a left click."));
     }
 
-    let mut out = Vec::new();
+    let mut contents = Vec::new();
     let mut slots: Vec<u8> = Vec::new();
+    let mut rewritten: Vec<u8> = Vec::new();
     for m in &config.macros {
         if m.slot as usize >= MACRO_COUNT || slots.contains(&m.slot) {
             return Err(Error::invalid(format!("Macro \"{}\": invalid slot.", m.name)));
         }
         slots.push(m.slot);
         if !current.is_some_and(|c| c.macros.contains(m)) {
-            out.push(Write {
+            rewritten.push(m.slot);
+            contents.push(Write {
                 addr: ADDR_MACROS + MACRO_SIZE * m.slot as usize,
                 data: encode_macro(m)?,
             });
         }
     }
 
+    let mut out = Vec::new();
     let mut records = Vec::new();
     for (name, r) in BUTTONS {
         let action = &config.buttons[name];
         let old = current.and_then(|c| c.buttons.get(name));
-        if old == Some(action) && !matches!(action, Action::Macro { slot, .. } if !slots.contains(slot)) {
+        let mut pause = old.is_some_and(|a| rewritten.iter().any(|slot| a.plays(*slot)));
+        let missing = matches!(action, Action::Macro { slot, .. } if !slots.contains(slot));
+        if old == Some(action) && !pause && !missing {
             continue;
         }
         let (record, slot) = encode_action(action, &slots)
             .map_err(|e| Error::invalid(format!("Button {name}: {}", e.detail)))?;
         if let Some(data) = slot {
-            out.push(Write {
+            // What fits in one report is written at once.
+            pause |= data.len() > CHUNK && old.is_some_and(Action::is_sequence);
+            contents.push(Write {
                 addr: ADDR_SLOTS + SLOT_SIZE * r,
                 data,
+            });
+        }
+        if pause {
+            out.push(Write {
+                addr: ADDR_RECORDS + 4 * r,
+                data: closed(&[T_DISABLE, 0, 0]),
             });
         }
         let rank = match (is_left_click(Some(action)), is_left_click(old)) {
@@ -382,6 +445,7 @@ fn plan(config: &Config, current: Option<&Config>) -> Result<Vec<Write>> {
         ));
     }
     records.sort_by_key(|(rank, _)| *rank);
+    out.extend(contents);
     out.extend(records.into_iter().map(|(_, w)| w));
 
     // Removed macros: an empty header, once no button refers to them any more.
@@ -544,7 +608,16 @@ fn encode_action(action: &Action, macros: &[u8]) -> Result<Encoded> {
     Ok((closed(&[T_SEQUENCE, 0, 0]), Some(closed(&body))))
 }
 
+/// A key that is never released is accepted, since a macro made elsewhere may hold one on purpose. The
+/// page refuses it in the macros edited there.
 fn encode_macro(m: &Macro) -> Result<Vec<u8>> {
+    if let Some(raw) = &m.raw {
+        // An imported profile must not pass a readable macro off as unreadable.
+        if decode_macro(m.slot, raw).as_ref() != Some(m) {
+            return Err(Error::invalid(format!("Macro \"{}\": invalid contents.", m.name)));
+        }
+        return Ok(raw.clone());
+    }
     let name: Vec<u8> = m.name.encode_utf16().flat_map(u16::to_le_bytes).collect();
     if name.is_empty() || name.len() >= MACRO_NAME {
         return Err(Error::invalid(format!(
@@ -558,28 +631,11 @@ fn encode_macro(m: &Macro) -> Result<Vec<u8>> {
             m.name
         )));
     }
-    let mut held: Vec<(u8, u16)> = Vec::new();
     let mut body = (m.events.len() as u16).to_be_bytes().to_vec();
     for e in &m.events {
-        let kind = match e.kind {
-            Kind::Modifier => EV_MODIFIER,
-            Kind::Key => EV_KEY,
-            Kind::Media => EV_MEDIA,
-            Kind::Mouse => EV_MOUSE,
-        };
-        held.retain(|h| *h != (kind, e.code));
-        if e.down {
-            held.push((kind, e.code));
-        }
-        body.push(if e.down { kind } else { release(kind) });
+        body.push(e.kind.code(e.down));
         body.extend(e.code.to_le_bytes());
         body.extend(e.delay.to_be_bytes());
-    }
-    if !held.is_empty() {
-        return Err(Error::invalid(format!(
-            "Macro \"{}\": a key is never released.",
-            m.name
-        )));
     }
     let mut out = vec![name.len() as u8];
     out.extend(name);
@@ -608,12 +664,21 @@ pub mod tests {
         }
     }
 
-    fn ev(down: bool, kind: Kind, code: u16, delay: u16) -> Event {
+    pub fn ev(down: bool, kind: Kind, code: u16, delay: u16) -> Event {
         Event {
             down,
             kind,
             code,
             delay,
+        }
+    }
+
+    pub fn recorded(slot: u8, name: &str, events: Vec<Event>) -> Macro {
+        Macro {
+            slot,
+            name: name.into(),
+            events,
+            raw: None,
         }
     }
 
@@ -632,16 +697,13 @@ pub mod tests {
             brightness: 7,
             speed: 5,
         };
-        c.macros = vec![Macro {
-            slot: 14,
-            name: "Éclair".into(),
-            events: vec![
-                ev(true, Kind::Modifier, 2, 3),
-                ev(true, Kind::Key, 4, 1234),
-                ev(false, Kind::Key, 4, 0),
-                ev(false, Kind::Modifier, 2, 3),
-            ],
-        }];
+        let events = vec![
+            ev(true, Kind::Modifier, 2, 3),
+            ev(true, Kind::Key, 4, 1234),
+            ev(false, Kind::Key, 4, 0),
+            ev(false, Kind::Modifier, 2, 3),
+        ];
+        c.macros = vec![recorded(14, "Éclair", events)];
         let all = [
             Action::Disable,
             Action::Mouse { button: 16 },
@@ -722,12 +784,7 @@ pub mod tests {
             ev(false, Kind::Key, 5, 3),
             ev(false, Kind::Modifier, 2, 3),
         ]);
-        let data = encode_macro(&Macro {
-            slot: 0,
-            name: "a".into(),
-            events,
-        })
-        .unwrap();
+        let data = encode_macro(&recorded(0, "a", events)).unwrap();
         assert_eq!(data[..3], [2, 0x61, 0]);
         assert_eq!(data[MACRO_NAME..MACRO_NAME + 7], [0, 14, 0x84, 1, 0, 0, 0x32]);
         assert_eq!(*data.last().unwrap(), 0xa9);
@@ -763,13 +820,78 @@ pub mod tests {
         })
         .contains("no key"));
         assert!(bad(&|c| c.macros.clear()).contains("does not exist"));
-        assert!(bad(&|c| {
-            c.macros[0].events.pop();
-        })
-        .contains("never released"));
+        assert!(bad(&|c| c.macros[0].events.clear()).contains("1 to 70 steps"));
         assert!(bad(&|c| c.macros[0].name = "fifteen letters".into()).contains("14 characters"));
         assert!(bad(&|c| c.dpi.levels[2] = 150).contains("DPI level 3"));
         assert!(bad(&|c| c.light.color = "red".into()).contains("colour"));
+    }
+
+    /// A macro this program cannot read keeps its slot and its bytes, until the user deletes it.
+    #[test]
+    fn unreadable_macro_is_kept() {
+        let mut mem = blank();
+        store(&mut mem, &plan(&rich(), None).unwrap());
+        let start = ADDR_MACROS + MACRO_SIZE * 14;
+        let sum = start + MACRO_NAME + 2 + 5 * 4;
+        for (at, value) in [(sum, mem[sum] ^ 1), (start + MACRO_NAME + 2, 0x91)] {
+            let mut mem = mem.clone();
+            mem[at] = value;
+            let c = decode(&mem);
+            let m = &c.macros[0];
+            assert_eq!((m.slot, m.name.as_str(), m.events.len()), (14, "Éclair", 0));
+            assert_eq!(m.raw.as_deref(), Some(&mem[start..=sum]));
+            assert!(matches!(c.buttons["7"], Action::Macro { slot: 14, .. }));
+            assert_eq!(changes(&c, &mem).unwrap(), vec![], "nothing to write");
+
+            // It can go through a file, then into another mouse.
+            let text = serde_json::to_string(&c).unwrap();
+            let c: Config = serde_json::from_str(&text).unwrap();
+            let mut other = blank();
+            store(&mut other, &plan(&c, None).unwrap());
+            assert_eq!(other[start..=sum], mem[start..=sum]);
+
+            let mut without = c.clone();
+            without.macros.clear();
+            without.buttons.insert("7".into(), Action::Disable);
+            let writes = changes(&without, &mem).unwrap();
+            store(&mut mem, &writes);
+            assert_eq!(decode(&mem), without);
+        }
+    }
+
+    /// An imported profile cannot hide the steps of a macro, nor write out of its slot.
+    #[test]
+    fn unreadable_macro_is_checked() {
+        let bytes = encode_macro(&rich().macros[0]).unwrap();
+        let mut damaged = bytes.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        let with = |raw: Vec<u8>| {
+            let mut c = rich();
+            c.macros[0].events.clear();
+            c.macros[0].raw = Some(raw);
+            validate(&c)
+        };
+        assert!(with(damaged.clone()).is_ok());
+        assert!(with(bytes).is_err(), "readable");
+        for wrong in [
+            vec![],
+            vec![0; 20],
+            vec![0xff; MACRO_SIZE],
+            [damaged, vec![0]].concat(),
+        ] {
+            assert!(with(wrong).is_err());
+        }
+    }
+
+    /// Made elsewhere, on purpose: it must neither be lost nor block the other changes.
+    #[test]
+    fn macro_with_a_held_key_is_accepted() {
+        let mut c = rich();
+        c.macros[0].events.pop();
+        let mut mem = blank();
+        store(&mut mem, &plan(&c, None).unwrap());
+        assert_eq!(decode(&mem), c);
+        assert_eq!(changes(&c, &mem).unwrap(), vec![]);
     }
 
     /// Unknown contents stay untouched.

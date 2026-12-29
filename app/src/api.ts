@@ -24,6 +24,7 @@ const fake = {
     layout: '',
     low_battery: 20,
     tray: true,
+    model_confirmed: false,
     autostart: false,
     system_language: globalThis.navigator?.language?.startsWith('fr') ? 'fr' : 'en',
   } as Preferences,
@@ -31,17 +32,19 @@ const fake = {
     { id: 'raid', name: 'Raid', saved: now() - day, config: sample() },
     { id: 'office', name: 'Office', saved: now() - 9 * day, config: { ...sample(), polling: 125, macros: [] } },
   ] as Entry[],
+  backups: [] as Entry[],
 };
 const answers: Record<string, (args: Args) => unknown> = {
   status: (): Status => ({ connected: true, wired: false, online: true, battery: 80, error: null }),
   read_config: () => fake.config,
   apply_config: ({ base, config }) => {
     if (stable(base) !== stable(fake.config)) throw error('changed');
+    fake.backups.unshift({ id: String(fake.backups.length), name: 'Backup', saved: now(), config: fake.config });
     return (fake.config = config as Config);
   },
   default_config: () => sample(),
   profiles: () => fake.profiles,
-  backups: () => fake.profiles.slice(0, 1),
+  backups: () => fake.backups,
   save_profile: ({ name, config, overwrite }) => {
     const id = String(name).toLowerCase();
     if (fake.profiles.some((p) => p.id === id) && !overwrite) throw error('profile-exists', String(name));
@@ -56,6 +59,8 @@ const answers: Record<string, (args: Args) => unknown> = {
   preferences: () => fake.preferences,
   save_preferences: ({ settings, autostart }) =>
     void (fake.preferences = { ...fake.preferences, ...(settings as Preferences), autostart: autostart as boolean }),
+  set_unsaved: () => undefined,
+  quit: () => undefined,
   log: () => undefined,
 };
 
@@ -84,8 +89,15 @@ export const api = {
   preferences: () => call<Preferences>('preferences'),
   savePreferences: ({ autostart, system_language: _, ...settings }: Preferences) =>
     call<void>('save_preferences', { settings, autostart }),
+  /** Whether quitting now would lose changes. */
+  setUnsaved: (unsaved: boolean): void => void call<void>('set_unsaved', { unsaved }),
+  quit: (): void => void call<void>('quit'),
   log: (message: string): void => void call<void>('log', { message }).catch(() => undefined),
   onStatus: (f: (status: Status) => void): void => {
     void tauri?.event.listen<Status>('status', (event) => f(event.payload));
+  },
+  /** The user wants to quit, and the draft holds unsaved changes. */
+  onQuit: (f: () => void): void => {
+    void tauri?.event.listen('quit', f);
   },
 };

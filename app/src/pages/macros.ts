@@ -10,12 +10,12 @@ import {
   type Step,
   TOP,
   buttonName,
-  clamp,
   freeSlot,
+  unreleased,
 } from '../model.ts';
-import { LONGEST_DELAY, isRecording, startRecording, stopRecording } from '../recorder.ts';
+import { LONGEST_DELAY, SHORTEST_DELAY, isRecording, startRecording, stopRecording } from '../recorder.ts';
 import { edit, layout, render, state } from '../state.ts';
-import { ask, choice, header, iconButton, optionGroup, select, toast } from '../ui.ts';
+import { ask, choice, header, iconButton, numberField, optionGroup, select, toast } from '../ui.ts';
 
 let selected: number | null = null;
 /** Milliseconds between recorded steps, or null for the real pauses. */
@@ -69,7 +69,7 @@ export function macrosPage(config: Config): HTMLElement {
                 m === macro,
                 () => choose(m.slot),
                 h('b', {}, m.name),
-                h('small', {}, t('{n} steps', { n: m.events.length })),
+                h('small', {}, m.raw ? t('Unreadable') : t('{n} steps', { n: m.events.length })),
               ),
             ),
           ),
@@ -92,19 +92,6 @@ function editor(config: Config, macro: Macro): HTMLElement {
       ? [{ id, text: `${buttonName(id)} (${repeatLabel(action.repeat)})` }]
       : [];
   });
-  const name = h('input', {
-    type: 'text',
-    class: 'title-input',
-    value: macro.name,
-    maxlength: 14,
-    'data-key': 'macro-name',
-    'aria-label': t('Macro name'),
-  });
-  name.addEventListener('change', () =>
-    edit(() => {
-      macro.name = name.value.trim() || macro.name;
-    }),
-  );
   const remove = async (): Promise<void> => {
     stopRecording();
     const text = users.length
@@ -124,7 +111,7 @@ function editor(config: Config, macro: Macro): HTMLElement {
     h(
       'div',
       { class: 'row between' },
-      name,
+      macro.raw ? h('h2', {}, macro.name) : nameField(macro),
       iconButton('delete-macro', t('Delete the macro'), 'trash', () => void remove()),
     ),
     h(
@@ -134,9 +121,40 @@ function editor(config: Config, macro: Macro): HTMLElement {
         ? t('Used by: {list}', { list: users.map((u) => u.text).join(', ') })
         : t('Not given to a button yet (Buttons page).'),
     ),
-    recorder(macro),
-    !isRecording() && stepsTable(macro),
+    ...(macro.raw
+      ? [
+          h(
+            'p',
+            { class: 'muted' },
+            t(
+              'OpenRedMouse cannot read this macro: it comes from another program, or a send was interrupted. It stays as it is until you delete it.',
+            ),
+          ),
+        ]
+      : [
+          unreleased(macro.events).length > 0 &&
+            h('p', { class: 'error' }, t('Macro “{name}”: a key is never released.', { name: macro.name })),
+          recorder(macro),
+          !isRecording() && stepsTable(macro),
+        ]),
   );
+}
+
+function nameField(macro: Macro): HTMLElement {
+  const name = h('input', {
+    type: 'text',
+    class: 'title-input',
+    value: macro.name,
+    maxlength: 14,
+    'data-key': 'macro-name',
+    'aria-label': t('Macro name'),
+  });
+  name.addEventListener('change', () =>
+    edit(() => {
+      macro.name = name.value.trim() || macro.name;
+    }),
+  );
+  return name;
 }
 
 function recorder(macro: Macro): HTMLElement {
@@ -182,18 +200,17 @@ function recorder(macro: Macro): HTMLElement {
     fixedDelay = fixedDelay === null ? DEFAULT_DELAY : null;
     render();
   });
-  const delay = h('input', {
-    type: 'number',
-    min: 3,
+  const delay = numberField({
+    key: 'fixed-delay',
+    label: t('Delay in milliseconds'),
+    min: SHORTEST_DELAY,
     max: 5000,
     value: fixedDelay ?? DEFAULT_DELAY,
     disabled: fixedDelay === null,
-    'data-key': 'fixed-delay',
-    'aria-label': t('Delay in milliseconds'),
-  });
-  delay.addEventListener('change', () => {
-    fixedDelay = clamp(Number(delay.value), 3, 5000);
-    render();
+    change: (value) => {
+      fixedDelay = value;
+      render();
+    },
   });
   return h(
     'div',
@@ -230,19 +247,17 @@ function stepsTable(macro: Macro): HTMLElement {
       macro.events.splice(to, 0, step!);
     });
   const row = (step: Step, i: number): HTMLElement => {
-    const delay = h('input', {
-      type: 'number',
+    const delay = numberField({
+      key: `delay-${i}`,
+      label: t('Pause after step {n}, in milliseconds', { n: i + 1 }),
       min: 0,
       max: LONGEST_DELAY,
       value: step.delay,
-      'data-key': `delay-${i}`,
-      'aria-label': t('Pause after step {n}, in milliseconds', { n: i + 1 }),
+      change: (value) =>
+        edit(() => {
+          step.delay = value;
+        }),
     });
-    delay.addEventListener('change', () =>
-      edit(() => {
-        step.delay = clamp(Number(delay.value), 0, LONGEST_DELAY);
-      }),
-    );
     return h(
       'div',
       { class: 'step-row' },

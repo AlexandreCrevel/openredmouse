@@ -2,19 +2,12 @@ import { api } from '../api.ts';
 import { h, icon } from '../dom.ts';
 import { getLanguage, t } from '../i18n.ts';
 import type { Config, Entry } from '../model.ts';
-import { edit, fail, isAppError, pending, render, state } from '../state.ts';
-import { ask, header, iconButton, toast } from '../ui.ts';
+import { fail, isAppError, loadProfiles, pending, refusal, render, startFrom, state } from '../state.ts';
+import { ask, header, iconButton, mayDrop, toast } from '../ui.ts';
 
-const BACKUPS_SHOWN = 8;
-
-export async function refreshProfiles(): Promise<void> {
-  try {
-    [state.profiles, state.backups] = await Promise.all([api.profiles(), api.backups()]);
-    render();
-  } catch (e) {
-    fail(e);
-  }
-}
+/** Backups listed until the user asks for the older ones. */
+const LATEST = 8;
+let allBackups = false;
 
 /** Runs an action, shows the message it returns, then refreshes the lists. */
 async function run(action: () => Promise<string | null>): Promise<void> {
@@ -24,25 +17,30 @@ async function run(action: () => Promise<string | null>): Promise<void> {
   } catch (e) {
     fail(e);
   }
-  await refreshProfiles();
+  await loadProfiles();
 }
 
-function use(config: Config): void {
-  edit((draft) => Object.assign(draft, structuredClone(config)));
+async function use(name: string, config: Config): Promise<void> {
+  if (!(await mayDrop(t('Load “{name}”?', { name }), t('Load'))) || state.busy) return;
+  startFrom(config);
+  render();
   toast(
     pending().length ? t('Profile loaded: send it to the mouse to use it') : t('The mouse already has these settings'),
     'ok',
   );
 }
 
-async function save(config: Config): Promise<string | null> {
+async function save(draft: Config): Promise<string | null> {
+  const error = refusal();
+  if (error) throw new Error(error);
+  const config = structuredClone(draft);
   const name = await ask({
     title: t('Save a profile'),
     text: t('The settings on screen, macros included, will be kept on this computer.'),
     confirm: t('Save'),
     input: t('My profile'),
   });
-  if (!name) return null;
+  if (name === null) return null;
   try {
     await api.saveProfile(name, config, false);
   } catch (e) {
@@ -55,6 +53,7 @@ async function save(config: Config): Promise<string | null> {
     if ((await ask(question)) === null) return null;
     await api.saveProfile(name, config, true);
   }
+  state.origin = config;
   return t('Profile “{name}” saved', { name });
 }
 
@@ -104,7 +103,7 @@ export function profilesPage(config: Config): HTMLElement {
       p.id,
       p.name,
       `${summary(p.config)} · ${date(p)}`,
-      () => use(p.config),
+      () => void use(p.name, p.config),
       iconButton(
         `export-${p.id}`,
         t('Export {name}', { name: p.name }),
@@ -113,6 +112,12 @@ export function profilesPage(config: Config): HTMLElement {
       ),
       iconButton(`delete-${p.id}`, t('Delete {name}', { name: p.name }), 'trash', () => void run(() => remove(p))),
     );
+  const shown = allBackups ? state.backups : state.backups.slice(0, LATEST);
+  const older = state.backups.length - shown.length;
+  const showAll = (): void => {
+    allBackups = true;
+    render();
+  };
   return h(
     'div',
     { class: 'page' },
@@ -142,13 +147,15 @@ export function profilesPage(config: Config): HTMLElement {
       'section',
       { class: 'card' },
       h('h2', {}, t('Go back')),
-      h('p', { class: 'muted' }, t('A copy is kept before every send. Here are the latest.')),
-      ...state.backups.slice(0, BACKUPS_SHOWN).map((b) => row(b.id, date(b), summary(b.config), () => use(b.config))),
+      h('p', { class: 'muted' }, t('A copy is kept before every send. The very first one is never erased.')),
+      ...shown.map((b) => row(b.id, date(b), summary(b.config), () => void use(date(b), b.config))),
+      older > 0 &&
+        h('button', { class: 'btn', 'data-key': 'older', onclick: showAll }, t('Older copies ({n})', { n: older })),
       row(
         'defaults',
         t('Original settings'),
         t('As the mouse came: digits on the thumb grid, 125 Hz, rainbow'),
-        () => void api.defaults().then(use, fail),
+        () => void api.defaults().then((config) => use(t('Original settings'), config), fail),
       ),
     ),
   );

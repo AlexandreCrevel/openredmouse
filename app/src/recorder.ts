@@ -5,8 +5,8 @@ export const LONGEST_DELAY = 65_535;
 /** What Redragon's software stores after a step without a pause. */
 export const SHORTEST_DELAY = 3;
 const IDLE = 8000;
-/** `PointerEvent.button` -> HID button. */
-const POINTER = [1, 4, 2, 8, 16];
+/** `MouseEvent.button` -> HID button. */
+const CLICKS = [1, 4, 2, 8, 16];
 
 /** Turns presses and releases into macro steps. Times are in milliseconds. */
 export class Recording {
@@ -80,18 +80,21 @@ export function startRecording(
     e.stopPropagation();
     if (!e.repeat) add(stepFromCode(e.code, e.type === 'keydown'));
   };
-  const onPointer = (e: PointerEvent): void => {
-    const code = POINTER[e.button];
+  const onClick = (e: MouseEvent): void => {
+    const code = CLICKS[e.button];
+    const down = e.type === 'mousedown';
     const inside = (e.target as Element).closest?.(zone);
     // A release counts anywhere, if its press was recorded.
-    if (!code || (e.type === 'pointerdown' && !inside)) return;
+    if (!code || (down && !inside)) return;
     if (inside) e.preventDefault();
-    add({ down: e.type === 'pointerdown', kind: 'mouse', code, delay: 0 });
+    add({ down, kind: 'mouse', code, delay: 0 });
   };
   addEventListener('keydown', onKey, options);
   addEventListener('keyup', onKey, options);
-  addEventListener('pointerdown', onPointer, options);
-  addEventListener('pointerup', onPointer, options);
+  // Not `pointerdown`: it says nothing of a second button pressed meanwhile, nor of Back and Forward,
+  // which the window turns into mouse events.
+  addEventListener('mousedown', onClick, options);
+  addEventListener('mouseup', onClick, options);
   stopCurrent = () => {
     stopCurrent = null;
     clearTimeout(idle);

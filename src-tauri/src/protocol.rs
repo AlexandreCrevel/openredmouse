@@ -31,6 +31,9 @@ pub fn closed(data: &[u8]) -> Vec<u8> {
     v
 }
 
+/// A report carries at most this many bytes of memory.
+pub const CHUNK: usize = 10;
+
 pub const CMD_ONLINE: u8 = 0x03;
 pub const CMD_BATTERY: u8 = 0x04;
 pub const CMD_WRITE: u8 = 0x07;

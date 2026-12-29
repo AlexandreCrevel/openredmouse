@@ -1,16 +1,10 @@
-import { api } from '../api.ts';
 import { h } from '../dom.ts';
 import { t } from '../i18n.ts';
 import type { Preferences } from '../model.ts';
-import { applyLanguage, errorText, fail, layout, render, state } from '../state.ts';
+import { errorText, layout, savePreferences, state } from '../state.ts';
 import { header, select } from '../ui.ts';
 
-function save(change: Partial<Preferences>): void {
-  Object.assign(state.preferences, change);
-  applyLanguage();
-  render();
-  api.savePreferences(state.preferences).catch(fail);
-}
+const save = (change: Partial<Preferences>): void => void savePreferences(change);
 
 function line(title: string, text: string, control: Node): HTMLElement {
   return h('label', { class: 'setting' }, h('div', {}, h('b', {}, title), text && h('small', {}, text)), control);
@@ -88,11 +82,17 @@ export function settingsPage(): HTMLElement {
         ),
       ),
     ),
-    h('section', { class: 'card' }, h('h2', {}, t('Mouse')), h('p', { class: 'muted' }, describeMouse())),
+    h(
+      'section',
+      { class: 'card' },
+      h('h2', {}, t('Mouse')),
+      h('p', { id: 'mouse-state', class: 'muted' }, describeMouse()),
+    ),
   );
 }
 
-function describeMouse(): string {
+/** Shown on this page, and kept up to date with the battery. */
+export function describeMouse(): string {
   const { status } = state;
   if (!status?.connected) return status?.error ? errorText(status.error) : t('Searching…');
   const values = { state: status.online ? t('awake') : t('asleep') };

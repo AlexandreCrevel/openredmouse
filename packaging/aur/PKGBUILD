@@ -6,7 +6,7 @@ pkgdesc='Configure the Redragon M913 mouse: buttons, macros, DPI, lighting, prof
 arch=('x86_64')
 url='https://github.com/AlexandreCrevel/openredmouse'
 license=('MIT')
-depends=('cairo' 'dbus' 'gdk-pixbuf2' 'glib2' 'glibc' 'gtk3' 'libayatana-appindicator' 'libgcc' 'libsoup3' 'webkit2gtk-4.1')
+depends=('cairo' 'dbus' 'gdk-pixbuf2' 'glib2' 'glibc' 'gtk3' 'libgcc' 'libsoup3' 'webkit2gtk-4.1')
 optdepends=('libnotify: low battery notification')
 makedepends=('cargo' 'nodejs' 'pnpm')
 # makepkg's LTO flags do not mix with the C objects of Rust crates.

@@ -9,7 +9,7 @@ Configure the **Redragon M913** wireless mouse on Linux: buttons, macros, DPI, p
 - **5 DPI levels** from 100 to 16,000, and polling at 125 to 1000 Hz
 - **Lighting**: steady, breathing, rainbow or off
 - **Battery** level in the window and in the notification area, with a low battery alert
-- **Profiles** you can export and import, and an automatic backup before every change
+- **Profiles** you can export and import, and an automatic copy before every change
 
 Settings are stored in the mouse, so they work on any computer. The interface is in English and French.
 
@@ -18,17 +18,19 @@ Settings are stored in the mouse, so they work on any computer. The interface is
 | Mouse | USB id | |
 |---|---|---|
 | Redragon M913, 2.4 GHz receiver | `25a7:fa07` | supported |
-| Redragon M913, cable | `25a7:fa08` | supported |
+| Redragon M913, cable | `25a7:fa08` | should work, not tested yet |
 | Later tri-mode revision | `3554:f55d`, `3554:f55e` | not supported: it speaks another protocol |
 
-`lsusb` shows which one you have.
+`lsusb` shows the id of yours, but **the id does not prove the model**: the Redragon M808-KS, the M915RGB-WL and the UtechSmart Venus Pro have the same ones, and OpenRedMouse cannot tell them apart. It is made for the M913 only. Settings meant for it could upset another mouse.
 
 ## Install
 
 ### Arch Linux, CachyOS, Manjaro, EndeavourOS
 
+The package is not on the AUR yet. Build and install it from this repository:
+
 ```bash
-paru -S openredmouse
+git clone https://github.com/AlexandreCrevel/openredmouse && cd openredmouse/packaging/aur && makepkg -si
 ```
 
 ### Debian, Ubuntu, Fedora, openSUSE
@@ -51,7 +53,7 @@ sudo udevadm control --reload
 
 ### From source
 
-You need Rust, Node.js 22.18 or later, pnpm, and the [Tauri dependencies](https://v2.tauri.app/start/prerequisites/#linux).
+You need Rust 1.97 or later, Node.js 22.18 or later, pnpm, and the [Tauri dependencies](https://v2.tauri.app/start/prerequisites/#linux).
 
 ```bash
 pnpm install && pnpm run build
@@ -67,13 +69,13 @@ sudo make install
 
 **The battery moves in steps of 10%.** That is all the mouse reports.
 
-**There is no battery icon on GNOME.** Install the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/).
+**There is no battery icon on GNOME.** Install the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). Without the icon, closing the window quits the program. If it started with the session, it runs without a window: open it from the applications menu to see it.
 
-**Can it break my mouse?** Only the settings you change are written, and each one is read back. The program refuses settings without a left click. The Profiles page restores any earlier state. It never touches the firmware. As the licence says, there is still no warranty.
+**Can it break my mouse?** Only the settings you change are written, and each one is read back. The program refuses settings without a left click. The Profiles page brings back the settings from before your latest changes, and from before the very first one. It never touches the firmware. As the licence says, there is still no warranty.
 
 **Where are my files?** In `~/.config/openredmouse`.
 
-`openredmouse --check` prints the state and settings of the mouse without changing anything: please include it in bug reports.
+`openredmouse --check` prints the state and settings of the mouse without changing anything: please include it in bug reports. It leaves out the names and contents of the macros.
 
 ## Credits
 

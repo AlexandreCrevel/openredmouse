@@ -13,10 +13,10 @@ import {
   keyLabel,
   modLabel,
 } from '../keys.ts';
-import { type Action, type Config, HOLD, SIDE, TOP, UNTIL_KEY, buttonName, clamp, stable } from '../model.ts';
+import { type Action, type Config, HOLD, SIDE, TOP, UNTIL_KEY, buttonName, stable } from '../model.ts';
 import { mouseArt } from '../mouse-art.ts';
 import { edit, layout, render, state } from '../state.ts';
-import { choice, header, optionGroup, reloadButton, select, slider } from '../ui.ts';
+import { choice, header, numberField, optionGroup, reloadButton, select, slider } from '../ui.ts';
 
 type Tab = 'key' | 'mouse' | 'media' | 'macro' | 'fire' | 'function' | 'disable';
 const TABS: [Tab, Text, string][] = [
@@ -249,15 +249,15 @@ function macroOptions(config: Config, action: Action, createMacro: () => void): 
     h(
       'div',
       { class: 'list' },
-      choice('repeat-times', repeat < HOLD, () => play(1), t('A number of times')),
+      choice('repeat-times', repeat < HOLD, () => play(repeat < HOLD ? repeat : 1), t('A number of times')),
       choice('repeat-hold', repeat === HOLD, () => play(HOLD), t('While the button is held')),
       choice('repeat-key', repeat === UNTIL_KEY, () => play(UNTIL_KEY), t('Until a key is pressed')),
     ),
   );
   if (repeat < HOLD) {
-    const count = h('input', { type: 'number', min: 1, max: HOLD - 1, value: repeat, 'data-key': 'repeat' });
-    count.addEventListener('change', () => play(clamp(Number(count.value), 1, HOLD - 1)));
-    out.push(h('label', { class: 'field' }, t('Repeats'), count));
+    const label = t('Repeats');
+    const count = numberField({ key: 'repeat', label, min: 1, max: HOLD - 1, value: repeat, change: play });
+    out.push(h('label', { class: 'field' }, label, count));
   }
   return out;
 }
@@ -289,7 +289,8 @@ function keyOptions(action: Action): Node[] {
     h(
       'div',
       { class: 'chips' },
-      ...MOD_BITS.filter((bit) => bit <= 8 || bit === 64).map((bit) =>
+      // The other right-hand ones only when they are set, to remove them.
+      ...MOD_BITS.filter((bit) => bit <= 8 || bit === 64 || mods & bit).map((bit) =>
         choice(`mod-${bit}`, Boolean(mods & bit), () => set({ type: 'key', mods: mods ^ bit, key }), modLabel(bit)),
       ),
     ),
@@ -321,6 +322,8 @@ function captureKey(button: HTMLElement): void {
   const onKey = (e: KeyboardEvent): void => {
     e.preventDefault();
     e.stopPropagation();
+    // Enter, still held after it pressed the button that brought us here.
+    if (e.repeat) return;
     const mod = MOD_CODES[e.code];
     if (e.type === 'keyup') {
       if (mod && held) finish(0);

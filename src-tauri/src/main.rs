@@ -40,6 +40,8 @@ struct App {
     last: Mutex<Status>,
     /// The low battery alert was already shown.
     warned: Mutex<bool>,
+    /// The page holds changes that quitting would lose.
+    unsaved: Mutex<bool>,
     store: Store,
 }
 
@@ -146,6 +148,9 @@ fn delete_profile(app: State<App>, id: String) -> Result<()> {
     app.store.delete(&id)
 }
 
+/// The type of file listed in the dialogs.
+const PROFILE_FILTER: (&str, &[&str]) = ("OpenRedMouse", &["json"]);
+
 /// False if the user closed the dialog.
 #[tauri::command(async)]
 fn export_profile(handle: AppHandle, name: String, config: Config) -> Result<bool> {
@@ -154,7 +159,7 @@ fn export_profile(handle: AppHandle, name: String, config: Config) -> Result<boo
         .dialog()
         .file()
         .set_file_name(file)
-        .add_filter("OpenRedMouse", &["json"]);
+        .add_filter(PROFILE_FILTER.0, PROFILE_FILTER.1);
     let Some(path) = dialog.blocking_save_file() else {
         return Ok(false);
     };
@@ -165,10 +170,17 @@ fn export_profile(handle: AppHandle, name: String, config: Config) -> Result<boo
 /// The name of the new profile, or nothing if the user closed the dialog.
 #[tauri::command(async)]
 fn import_profile(handle: AppHandle, app: State<App>) -> Result<Option<String>> {
+    // The dialog lets the user save a profile without `.json`.
+    let all = if desktop::french(&app.store.settings().language) {
+        "Tous les fichiers"
+    } else {
+        "All files"
+    };
     let picked = handle
         .dialog()
         .file()
-        .add_filter("OpenRedMouse", &["json"])
+        .add_filter(PROFILE_FILTER.0, PROFILE_FILTER.1)
+        .add_filter(all, &["*"])
         .blocking_pick_file();
     picked.map(|path| app.store.import(&local(path)?)).transpose()
 }
@@ -198,7 +210,7 @@ fn preferences(app: State<App>) -> Preferences {
 #[tauri::command(async)]
 fn save_preferences(handle: AppHandle, app: State<App>, settings: Settings, autostart: bool) -> Result<()> {
     app.store.save_settings(&settings)?;
-    tray::set_visible(&handle, settings.tray);
+    show_icon(&handle, settings.tray);
     let last = lock(&app.last).clone();
     tray::update(
         &handle,
@@ -210,6 +222,17 @@ fn save_preferences(handle: AppHandle, app: State<App>, settings: Settings, auto
         return Ok(());
     }
     desktop::set_autostart(autostart)
+}
+
+#[tauri::command]
+fn set_unsaved(app: State<App>, unsaved: bool) {
+    *lock(&app.unsaved) = unsaved;
+}
+
+/// The page asked the user first, see [`may_leave`].
+#[tauri::command]
+fn quit(handle: AppHandle) {
+    handle.exit(0);
 }
 
 /// The page's log goes to stderr, to diagnose the window from a terminal.
@@ -228,13 +251,43 @@ pub fn show(handle: &AppHandle) {
     }
 }
 
+/// False if quitting would lose changes: the page then asks the user. The second time it is true, so that
+/// a page that does not answer cannot prevent quitting.
+pub fn may_leave(handle: &AppHandle) -> bool {
+    if !std::mem::take(&mut *lock(&handle.state::<App>().unsaved)) {
+        return true;
+    }
+    show(handle);
+    let _ = handle.emit("quit", ());
+    false
+}
+
+/// Without a session bus there is no icon, but the program works.
+fn show_icon(handle: &AppHandle, visible: bool) {
+    if let Err(e) = tray::set_visible(handle, visible) {
+        eprintln!("[openredmouse] battery icon: {e}");
+    }
+}
+
 /// `--check`: status and settings as JSON. Opens no window and changes nothing in the mouse.
 fn check() -> Result<()> {
     let status = query_status(&Status::default());
     let config = model::decode(&Mouse(Hidraw::open()?.0).memory()?);
-    let report = serde_json::json!({ "status": status, "config": config });
+    let report = report(&status, &config);
     println!("{}", serde_json::to_string_pretty(&report).map_err(Error::file)?);
     Ok(())
+}
+
+/// Meant for public bug reports, so without the contents of the macros: they may type a password.
+fn report(status: &Status, config: &Config) -> serde_json::Value {
+    let macros = config.macros.iter().map(|m| {
+        let readable = m.raw.is_none();
+        serde_json::json!({ "slot": m.slot, "steps": m.events.len(), "readable": readable })
+    });
+    let macros = macros.collect::<Vec<_>>();
+    let mut report = serde_json::json!({ "status": status, "config": config });
+    report["config"]["macros"] = macros.into();
+    report
 }
 
 fn main() {
@@ -260,12 +313,18 @@ fn main() {
 
 fn run(hidden: bool) {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|handle, _, _| show(handle)))
+        .plugin(tauri_plugin_single_instance::init(|handle, args, _| {
+            // The program is already running: show it, unless this launch was not meant to.
+            if !args.iter().any(|a| a == "--hidden") {
+                show(handle);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .manage(App {
             talk: Mutex::new(()),
             last: Mutex::new(Status::default()),
             warned: Mutex::new(false),
+            unsaved: Mutex::new(false),
             store: Store::new(desktop::config_home().join("openredmouse")),
         })
         .invoke_handler(tauri::generate_handler![
@@ -281,16 +340,21 @@ fn run(hidden: bool) {
             import_profile,
             preferences,
             save_preferences,
+            set_unsaved,
+            quit,
             log
         ])
+        .on_menu_event(tray::on_menu)
         .setup(move |app| {
-            let with_tray = app.state::<App>().store.settings().tray;
-            tray::create(app, with_tray)?;
-            // Without the icon, a hidden window would leave no way to reach the program.
-            if !hidden || !with_tray {
-                show(app.handle());
-            }
             let handle = app.handle().clone();
+            let with_icon = app.state::<App>().store.settings().tray;
+            tray::create_menu(&handle)?;
+            show_icon(&handle, with_icon);
+            // At login the panel may start after this program, so its absence says nothing yet.
+            if !hidden || !with_icon {
+                show(&handle);
+            }
+            desktop::repair_autostart();
             std::thread::spawn(move || loop {
                 let status = refresh(&handle);
                 let _ = handle.emit("status", status);
@@ -300,13 +364,42 @@ fn run(hidden: bool) {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                // With the icon, closing only hides the window.
-                if window.state::<App>().store.settings().tray {
+                // With the icon, closing only hides the window. Without it, the program ends.
+                if tray::reachable(window.app_handle()) {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if !may_leave(window.app_handle()) {
+                    api.prevent_close();
                 }
             }
         })
         .run(tauri::generate_context!())
         .expect("OpenRedMouse could not start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use model::tests::{ev, recorded};
+    use model::Kind;
+
+    /// People paste the report in public.
+    #[test]
+    fn report_leaves_out_what_macros_type() {
+        let mut config = Config::default();
+        let events = vec![ev(true, Kind::Key, 0x13, 41), ev(false, Kind::Key, 0x13, 42)];
+        let mut damaged = recorded(3, "Hidden", vec![]);
+        damaged.raw = Some(vec![77, 78, 79]);
+        config.macros = vec![recorded(1, "My password", events), damaged];
+        let report = report(&Status::default(), &config);
+        assert_eq!(
+            report["config"]["macros"],
+            serde_json::json!([
+                { "slot": 1, "steps": 2, "readable": true },
+                { "slot": 3, "steps": 0, "readable": false }
+            ])
+        );
+        assert_eq!(report["config"]["polling"], 125);
+        assert_eq!(report["status"]["connected"], false);
+    }
 }

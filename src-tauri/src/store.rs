@@ -1,5 +1,6 @@
 //! Files of the program: profiles, automatic backups, preferences.
 
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
@@ -52,6 +53,8 @@ pub struct Settings {
     /// Percent; 0 for no alert.
     pub low_battery: u8,
     pub tray: bool,
+    /// The user said that the mouse is an M913: other models have the same USB ids.
+    pub model_confirmed: bool,
 }
 
 impl Default for Settings {
@@ -61,6 +64,7 @@ impl Default for Settings {
             layout: String::new(),
             low_battery: 20,
             tray: true,
+            model_confirmed: false,
         }
     }
 }
@@ -117,8 +121,9 @@ impl Store {
         })
     }
 
+    /// The id is the file name without `.json`. It never leads out of the folder.
     fn path(&self, shelf: Shelf, id: &str) -> Result<PathBuf> {
-        if id.is_empty() || !id.chars().all(|c| c.is_alphanumeric() || c == '-') {
+        if Path::new(id).file_name() != Some(OsStr::new(id)) {
             return Err(Error::invalid("Invalid profile id."));
         }
         Ok(self.dir(shelf).join(format!("{id}.json")))
@@ -129,9 +134,8 @@ impl Store {
         let files = fs::read_dir(self.dir(shelf)).into_iter().flatten().flatten();
         let mut out: Vec<Entry> = files
             .filter_map(|f| {
-                let path = f.path();
-                let id = path.file_stem()?.to_str()?.to_string();
-                let p = read_profile(&path).ok()?;
+                let id = f.file_name().to_str()?.strip_suffix(".json")?.to_string();
+                let p = read_profile(&f.path()).ok()?;
                 Some(Entry {
                     id,
                     name: p.name,
@@ -164,8 +168,10 @@ impl Store {
 
     /// Keeps a copy of the settings about to be replaced, unless the last copy is the same.
     pub fn backup(&self, config: &Config) -> Result<()> {
-        let list = self.list(Shelf::Backups);
-        if list.first().is_some_and(|b| b.config == *config) {
+        // Only the files this program named: the user may keep others there.
+        let mut ours = self.list(Shelf::Backups);
+        ours.retain(|b| b.id.bytes().all(|c| c.is_ascii_digit()));
+        if ours.first().is_some_and(|b| b.config == *config) {
             return Ok(());
         }
         let nanos = SystemTime::now()
@@ -175,8 +181,10 @@ impl Store {
             &self.path(Shelf::Backups, &nanos.to_string())?,
             &to_text("Backup", config),
         )?;
-        for old in list.iter().skip(BACKUPS_KEPT - 1) {
-            let _ = fs::remove_file(self.path(Shelf::Backups, &old.id)?);
+        // The very first one stays: it holds the settings from before this program.
+        ours.pop();
+        for old in ours.iter().skip(BACKUPS_KEPT - 2) {
+            let _ = self.path(Shelf::Backups, &old.id).map(fs::remove_file);
         }
         Ok(())
     }
@@ -247,7 +255,6 @@ fn read_profile(path: &Path) -> Result<ProfileFile> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Event, Kind, Macro};
 
     /// A store in its own folder, removed at the end of the test.
     struct Temp(Store);
@@ -277,7 +284,24 @@ mod tests {
         assert_eq!((list.len(), list[0].name.as_str()), (1, "wow ?"));
         s.delete(&list[0].id).unwrap();
         assert!(s.list(Shelf::Profiles).is_empty());
-        assert!(s.delete("../preferences").is_err());
+    }
+
+    /// A file copied by hand is listed under its own name, and can be deleted.
+    #[test]
+    fn profile_ids_are_file_names() {
+        let t = Temp::new("ids");
+        let s = &t.0;
+        s.save("wow", &Config::default(), false).unwrap();
+        let dir = s.dir(Shelf::Profiles);
+        fs::copy(dir.join("wow.json"), dir.join("wow (copy).v2.json")).unwrap();
+        fs::copy(dir.join("wow.json"), dir.join("wow.txt")).unwrap();
+        let ids = || s.list(Shelf::Profiles).into_iter().map(|p| p.id);
+        assert_eq!(ids().collect::<Vec<_>>(), ["wow (copy).v2", "wow"]);
+        s.delete("wow (copy).v2").unwrap();
+        assert_eq!(ids().collect::<Vec<_>>(), ["wow"]);
+        for hostile in ["", ".", "..", "../preferences", "/etc/passwd", "a/", "a/b"] {
+            assert_eq!(s.delete(hostile).unwrap_err().code, Code::Invalid, "{hostile}");
+        }
     }
 
     #[test]
@@ -324,24 +348,39 @@ mod tests {
         let t = Temp::new("backups");
         let s = &t.0;
         let mut c = Config::default();
-        let held = Event {
-            down: true,
-            kind: Kind::Key,
-            code: 4,
-            delay: 1,
-        };
-        c.macros = vec![Macro {
-            slot: 0,
-            name: "held".into(),
-            events: vec![held],
-        }];
+        c.dpi.count = 9;
         assert!(model::validate(&c).is_err());
-        for i in 0..BACKUPS_KEPT + 5 {
-            c.light.brightness = i as u8 + 1;
+        // Neither pruned nor in the way: this program did not name it.
+        let by_hand = s.dir(Shelf::Backups).join("before the raid.json");
+        write_atomic(&by_hand, &to_text("Backup", &Config::default())).unwrap();
+        for i in 1..=BACKUPS_KEPT as u8 + 5 {
+            c.light.brightness = i;
             s.backup(&c).unwrap();
             s.backup(&c).unwrap();
         }
-        assert_eq!(s.list(Shelf::Backups).len(), BACKUPS_KEPT);
+        assert!(by_hand.exists());
+        fs::remove_file(by_hand).unwrap();
+        let list = s.list(Shelf::Backups);
+        let kept: Vec<u8> = list.iter().map(|b| b.config.light.brightness).collect();
+        assert_eq!(kept.len(), BACKUPS_KEPT);
+        assert_eq!(
+            (kept[0], kept[BACKUPS_KEPT - 2], kept[BACKUPS_KEPT - 1]),
+            (35, 7, 1)
+        );
         assert_eq!(fs::read_dir(s.dir(Shelf::Backups)).unwrap().count(), BACKUPS_KEPT);
+    }
+
+    /// Preferences written by an older version keep their values.
+    #[test]
+    fn older_preferences() {
+        let t = Temp::new("preferences");
+        let s = &t.0;
+        assert_eq!(s.settings(), Settings::default());
+        fs::write(s.0.join("preferences.json"), r#"{"language":"fr","tray":false}"#).unwrap();
+        let settings = s.settings();
+        assert_eq!((settings.language.as_str(), settings.tray), ("fr", false));
+        assert!(!settings.model_confirmed);
+        s.save_settings(&settings).unwrap();
+        assert_eq!(s.settings(), settings);
     }
 }

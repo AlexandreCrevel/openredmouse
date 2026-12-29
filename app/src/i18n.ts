@@ -18,7 +18,8 @@ const FR = {
   '1 change to send': '1 changement à envoyer',
   '{n} changes to send': '{n} changements à envoyer',
   '{list} and {n} more': '{list} et {n} de plus',
-  Undo: 'Annuler',
+  Discard: 'Abandonner',
+  'Discard the changes?': 'Abandonner les changements ?',
   Cancel: 'Annuler',
   'Send to the mouse': 'Envoyer à la souris',
   'Sending…': 'Envoi…',
@@ -31,6 +32,12 @@ const FR = {
   'Read the mouse again?': 'Relire la souris ?',
   'Your unsent changes will be lost.': 'Tes changements non envoyés seront perdus.',
   'Settings saved in the mouse': 'Réglages enregistrés dans la souris',
+  'Is your mouse a Redragon M913?': 'Ta souris est-elle une Redragon M913 ?',
+  'Other models look the same to this program, and the settings of an M913 could upset them. Check the name on the box or under the mouse.':
+    'D’autres modèles se présentent de la même façon, et les réglages d’une M913 pourraient les dérégler. Vérifie le nom sur la boîte ou sous la souris.',
+  'Yes, an M913': 'Oui, une M913',
+  'Quit OpenRedMouse?': 'Quitter OpenRedMouse ?',
+  Quit: 'Quitter',
   // Errors
   'No M913 found. Plug in its receiver or its cable.': 'Aucune M913 trouvée. Branche son récepteur ou son câble.',
   'This newer M913 (3554:f55d or f55e) is not supported yet.':
@@ -122,7 +129,7 @@ const FR = {
   Insert: 'Inser',
   Home: 'Début',
   'Page Up': 'Page haut',
-  Delete: 'Suppr',
+  Del: 'Suppr',
   End: 'Fin',
   'Page Down': 'Page bas',
   'Num Lock': 'Verr. num',
@@ -171,6 +178,7 @@ const FR = {
   'The mouse holds 15 macros at most.': 'La souris garde 15 macros au plus.',
   'Macro {n}': 'Macro {n}',
   'Macro name': 'Nom de la macro',
+  Delete: 'Supprimer',
   'Delete the macro': 'Supprimer la macro',
   'Delete “{name}”?': 'Supprimer « {name} » ?',
   'It will be removed from: {list}.': 'Elle sera retirée de : {list}.',
@@ -186,6 +194,9 @@ const FR = {
   'Delay in milliseconds': 'Délai en millisecondes',
   Steps: 'Étapes',
   '{n} steps': '{n} étapes',
+  Unreadable: 'Illisible',
+  'OpenRedMouse cannot read this macro: it comes from another program, or a send was interrupted. It stays as it is until you delete it.':
+    'OpenRedMouse ne sait pas lire cette macro : elle vient d’un autre logiciel, ou un envoi a été interrompu. Elle reste telle quelle tant que tu ne la supprimes pas.',
   '{n} of {max}': '{n} sur {max}',
   press: 'enfoncer',
   release: 'relâcher',
@@ -249,12 +260,14 @@ const FR = {
   'My profiles': 'Mes profils',
   'No saved profile.': 'Aucun profil enregistré.',
   'Go back': 'Revenir en arrière',
-  'A copy is kept before every send. Here are the latest.':
-    'Une copie est faite avant chaque envoi à la souris. Voici les plus récentes.',
+  'A copy is kept before every send. The very first one is never erased.':
+    'Une copie est faite avant chaque envoi à la souris. La toute première n’est jamais effacée.',
+  'Older copies ({n})': 'Copies plus anciennes ({n})',
   'Original settings': 'Réglages d’origine',
   'As the mouse came: digits on the thumb grid, 125 Hz, rainbow':
     'Ceux d’une souris neuve : chiffres sur le pavé, 125 Hz, arc-en-ciel',
   Load: 'Charger',
+  'Load “{name}”?': 'Charger « {name} » ?',
   Export: 'Exporter',
   'Export {name}': 'Exporter {name}',
   'Delete {name}': 'Supprimer {name}',

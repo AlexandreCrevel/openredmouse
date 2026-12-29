@@ -1,6 +1,7 @@
 import { h, icon } from './dom.ts';
 import { t } from './i18n.ts';
-import { load, pending, state } from './state.ts';
+import { clamp } from './model.ts';
+import { load, render, state, unsaved } from './state.ts';
 
 /** Pieces shared by the pages. A `key` lets the focus survive a redraw. */
 
@@ -21,7 +22,16 @@ interface Question {
 export function ask({ title, text, confirm, input }: Question): Promise<string | null> {
   return new Promise((resolve) => {
     const field =
-      input === undefined ? null : h('input', { type: 'text', value: input, maxlength: 40, 'aria-label': title });
+      input === undefined
+        ? null
+        : h('input', {
+            type: 'text',
+            value: input,
+            maxlength: 40,
+            required: true,
+            pattern: '.*\\S.*',
+            'aria-label': title,
+          });
     const dialog = h(
       'dialog',
       { 'aria-labelledby': 'dialog-title', closedby: 'any' },
@@ -41,13 +51,17 @@ export function ask({ title, text, confirm, input }: Question): Promise<string |
     );
     dialog.addEventListener('close', () => {
       dialog.remove();
-      const value = field ? field.value.trim() || null : '';
-      resolve(dialog.returnValue === 'yes' ? value : null);
+      resolve(dialog.returnValue === 'yes' ? (field?.value.trim() ?? '') : null);
     });
     document.body.append(dialog);
     dialog.showModal();
     field?.select();
   });
+}
+
+/** Asks before dropping changes that are kept nowhere else. True to go on. */
+export async function mayDrop(title: string, confirm: string): Promise<boolean> {
+  return !unsaved() || (await ask({ title, text: t('Your unsent changes will be lost.'), confirm })) !== null;
 }
 
 export function header(title: string, text: string, ...actions: Node[]): HTMLElement {
@@ -74,6 +88,26 @@ export function iconButton(key: string, label: string, name: string, click: () =
     { class: 'btn icon-only quiet', 'data-key': key, title: label, 'aria-label': label, disabled, onclick: click },
     icon(name, 16),
   );
+}
+
+interface NumberField {
+  key: string;
+  label: string;
+  min: number;
+  max: number;
+  value: number;
+  step?: number;
+  disabled?: boolean;
+  change: (value: number) => void;
+}
+/** A number typed by hand. Left empty, it goes back to its last value. */
+export function numberField({ key, label, change, ...limits }: NumberField): HTMLInputElement {
+  const el = h('input', { type: 'number', 'data-key': key, 'aria-label': label, ...limits });
+  el.addEventListener('change', () => {
+    if (Number.isNaN(el.valueAsNumber)) render();
+    else change(clamp(el.valueAsNumber, limits.min, limits.max));
+  });
+  return el;
 }
 
 interface Slider {
@@ -119,12 +153,7 @@ export function optionGroup(label: string, options: [string, string][]): HTMLEle
 
 export function reloadButton(): HTMLElement {
   const reload = async (): Promise<void> => {
-    const question = {
-      title: t('Read the mouse again?'),
-      text: t('Your unsent changes will be lost.'),
-      confirm: t('Read the mouse'),
-    };
-    if (!pending().length || (await ask(question)) !== null) await load(false);
+    if (await mayDrop(t('Read the mouse again?'), t('Read the mouse'))) await load(false);
   };
   return h(
     'button',

@@ -2,7 +2,8 @@
 PREFIX ?= /usr/local
 UDEVDIR ?= /usr/lib/udev/rules.d
 DESTDIR ?=
-BIN = src-tauri/target/release/openredmouse
+CARGO_TARGET_DIR ?= src-tauri/target
+BIN = $(CARGO_TARGET_DIR)/release/openredmouse
 
 .PHONY: install uninstall
 install:

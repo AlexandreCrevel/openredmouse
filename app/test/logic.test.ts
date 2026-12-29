@@ -59,6 +59,7 @@ test('translations keep their placeholders', () => {
   }
   setLanguage('fr');
   assert.equal(t('Delete “{name}”?', { name: '$&' }), 'Supprimer « $& » ?');
+  assert.deepEqual([t('Delete'), keyLabel(0x4c, 'azerty')], ['Supprimer', 'Suppr']);
 });
 
 test('differences ignore the order of keys', () => {
@@ -101,4 +102,18 @@ test('refused settings', () => {
   );
   assert.equal(unreleased(sample().macros[0]!.events).length, 0);
   assert.equal(freeSlot(sample().macros), 1);
+});
+
+test('macros made elsewhere do not block the other changes', () => {
+  const held = changed((c) => c.macros[0]!.events.pop());
+  assert.equal(problem(held, held), null, 'already in the mouse');
+  assert.equal(problem(held, sample(), held), null, 'from a backup');
+  const renamed = structuredClone(held);
+  renamed.macros[0]!.name = 'Other';
+  assert.match(problem(renamed, held, null) ?? '', /never released/);
+
+  const unreadable = changed((c) => c.macros.push({ slot: 1, name: 'Macro 2', events: [], raw: [1, 2, 3] }));
+  assert.equal(problem(unreadable), null);
+  assert.equal(freeSlot(unreadable.macros), 2, 'its slot is taken');
+  assert.deepEqual(differences(sample(), unreadable), ['Macro “Macro 2”']);
 });

@@ -1,7 +1,16 @@
 import { api } from './api.ts';
 import { type Text, getLanguage, setLanguage, t } from './i18n.ts';
 import type { Layout } from './keys.ts';
-import { type AppError, type Config, type Entry, type Preferences, type Status, differences } from './model.ts';
+import {
+  type AppError,
+  type Config,
+  type Entry,
+  type Preferences,
+  type Status,
+  differences,
+  problem,
+  stable,
+} from './model.ts';
 
 export type Page = 'buttons' | 'macros' | 'performance' | 'light' | 'profiles' | 'settings';
 
@@ -11,12 +20,15 @@ export const state = {
   device: null as Config | null,
   /** What the user is editing. Survives a lost mouse. */
   draft: null as Config | null,
+  /** What the draft was copied from: the mouse, a profile or a backup. */
+  origin: null as Config | null,
   status: null as Status | null,
   preferences: {
     language: 'auto',
     layout: '',
     low_battery: 20,
     tray: true,
+    model_confirmed: false,
     autostart: false,
     system_language: 'en',
   } as Preferences,
@@ -33,6 +45,14 @@ export function applyLanguage(): void {
   setLanguage(language === 'auto' ? system_language : language);
 }
 export const pending = (): string[] => (state.device && state.draft ? differences(state.device, state.draft) : []);
+/** What prevents sending or saving the draft, if anything. */
+export const refusal = (): string | null => state.draft && problem(state.draft, state.device, state.origin);
+/** True if the draft holds changes that are kept nowhere else. */
+export function unsaved(): boolean {
+  if (!state.draft) return false;
+  const draft = stable(state.draft);
+  return ![state.device, state.origin].some((c) => c && stable(c) === draft);
+}
 
 // ---------------------------------------------------------------- drawing
 
@@ -92,6 +112,12 @@ export function fail(e: unknown): void {
 
 // ---------------------------------------------------------------- the mouse
 
+/** Replaces the draft with settings kept somewhere: in the mouse, a profile or a backup. */
+export function startFrom(config: Config): void {
+  state.origin = structuredClone(config);
+  state.draft = structuredClone(config);
+}
+
 /** Changes the draft. `redraw` is false while a slider moves: only the bar at the bottom follows. */
 export function edit(change: (draft: Config) => void, redraw = true): void {
   if (!state.draft || state.busy) return;
@@ -106,7 +132,7 @@ export async function load(keepDraft: boolean): Promise<void> {
   render();
   try {
     state.device = await api.read();
-    if (!keepDraft || !state.draft) state.draft = structuredClone(state.device);
+    if (!keepDraft || !state.draft) startFrom(state.device);
     state.loadError = null;
   } catch (e) {
     state.loadError = errorText(e);
@@ -123,7 +149,7 @@ export async function send(): Promise<void> {
   render();
   try {
     state.device = await api.apply(device, draft);
-    state.draft = structuredClone(state.device);
+    startFrom(state.device);
     view.toast(t('Settings saved in the mouse'), 'ok');
   } catch (e) {
     fail(e);
@@ -137,4 +163,40 @@ export async function send(): Promise<void> {
   }
   state.busy = null;
   render();
+  // Every send starts with a backup.
+  await loadProfiles();
+}
+
+// ---------------------------------------------------------------- the files
+
+export async function loadProfiles(): Promise<void> {
+  try {
+    [state.profiles, state.backups] = await Promise.all([api.profiles(), api.backups()]);
+    if (state.page === 'profiles') render();
+  } catch (e) {
+    fail(e);
+  }
+}
+
+export async function loadPreferences(): Promise<void> {
+  try {
+    state.preferences = await api.preferences();
+    applyLanguage();
+    render();
+  } catch (e) {
+    fail(e);
+  }
+}
+
+export async function savePreferences(change: Partial<Preferences>): Promise<void> {
+  Object.assign(state.preferences, change);
+  applyLanguage();
+  render();
+  try {
+    await api.savePreferences(state.preferences);
+  } catch (e) {
+    fail(e);
+    // Show what is really kept.
+    await loadPreferences();
+  }
 }

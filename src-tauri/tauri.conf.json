@@ -30,8 +30,10 @@
     "license": "MIT",
     "publisher": "OpenRedMouse contributors",
     "shortDescription": "Configure the Redragon M913 mouse",
+    "longDescription": "Buttons, macros, DPI, polling rate, lighting, profiles and battery level of the Redragon M913 wireless mouse. Settings are stored in the mouse.",
     "linux": {
       "deb": {
+        "recommends": ["libnotify-bin"],
         "desktopTemplate": "../packaging/linux/openredmouse.desktop",
         "files": {
           "/usr/lib/udev/rules.d/70-openredmouse.rules": "../packaging/linux/70-openredmouse.rules",
@@ -40,6 +42,7 @@
         }
       },
       "rpm": {
+        "recommends": ["/usr/bin/notify-send"],
         "desktopTemplate": "../packaging/linux/openredmouse.desktop",
         "files": {
           "/usr/lib/udev/rules.d/70-openredmouse.rules": "../packaging/linux/70-openredmouse.rules",

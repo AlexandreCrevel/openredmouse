@@ -12,12 +12,11 @@ use crate::error::{Code, Error, Result};
 use crate::model::{self, Config, Write};
 use crate::protocol::*;
 
+// Other mice have the same ids, see README.md. Nothing tells them apart, so the page asks.
 const RECEIVER: &str = "000025A7:0000FA07";
 const CABLE: &str = "000025A7:0000FA08";
 /// The later tri-mode M913, which speaks another protocol.
 const UNSUPPORTED: [&str; 2] = ["00003554:0000F55D", "00003554:0000F55E"];
-/// A report carries at most this many bytes of memory.
-const CHUNK: usize = 10;
 const REPORT: usize = 17;
 const ATTEMPTS: usize = 4;
 const ANSWER_TIMEOUT: Duration = Duration::from_millis(400);
@@ -175,8 +174,8 @@ impl<L: Link> Mouse<L> {
         for i in 0..MACRO_COUNT {
             let start = ADDR_MACROS + MACRO_SIZE * i;
             self.read_into(&mut mem, start + MACRO_NAME, 2)?;
-            if let Some(n) = model::macro_events(&mem, i) {
-                self.read_into(&mut mem, start, MACRO_NAME + 2 + 5 * n + 1)?;
+            if let Some(len) = model::macro_length(&mem[start..]) {
+                self.read_into(&mut mem, start, len)?;
             }
         }
         Ok(mem)
@@ -220,7 +219,8 @@ impl<L: Link> Mouse<L> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::tests::{blank, store};
+    use crate::model::tests::{blank, ev, recorded, store};
+    use crate::model::{Action, Kind};
 
     /// Keeps its memory, loses one answer in `lose`, mixes key presses and damaged answers in.
     struct Fake {
@@ -246,7 +246,7 @@ mod tests {
             }
             self.count += 1;
             self.queue.clear();
-            if self.asleep || (self.lose > 0 && self.count % self.lose == 0) {
+            if self.asleep || (self.lose > 0 && self.count.is_multiple_of(self.lose)) {
                 return Ok(());
             }
             let (addr, n) = ((m[3] as usize) << 8 | m[4] as usize, m[5] as usize);
@@ -271,8 +271,12 @@ mod tests {
     }
 
     fn fake() -> Fake {
+        holding(&Config::default())
+    }
+
+    fn holding(config: &Config) -> Fake {
         let mut mem = blank();
-        store(&mut mem, &model::changes(&Config::default(), &blank()).unwrap());
+        store(&mut mem, &model::changes(config, &blank()).unwrap());
         Fake {
             mem,
             queue: vec![],
@@ -300,7 +304,7 @@ mod tests {
         assert_eq!(m.0.writes, 0);
         let mut c = base.clone();
         c.polling = 1000;
-        c.buttons.insert("3".into(), model::Action::Media { code: 0xe9 });
+        c.buttons.insert("3".into(), Action::Media { code: 0xe9 });
         assert_eq!(m.apply(&base, &c).unwrap(), c);
         assert_eq!(m.apply(&base, &base).unwrap_err().code, Code::Changed);
     }
@@ -333,20 +337,60 @@ mod tests {
     fn unplugging_half_way_keeps_a_left_click() {
         let base = Config::default();
         let mut c = base.clone();
-        c.buttons.insert("left".into(), model::Action::Disable);
-        c.buttons
-            .insert("fire".into(), model::Action::Mouse { button: 1 });
+        c.buttons.insert("left".into(), Action::Disable);
+        c.buttons.insert("fire".into(), Action::Mouse { button: 1 });
         for n in 0..2 {
             let mut m = Mouse(Fake {
                 unplug_after: Some(n),
                 ..fake()
             });
             assert_eq!(m.apply(&base, &c).unwrap_err().code, Code::Unplugged);
-            let left = model::Action::Mouse { button: 1 };
+            let left = Action::Mouse { button: 1 };
             assert!(
                 model::decode(&m.0.mem).buttons.values().any(|a| *a == left),
                 "after {n} writes"
             );
+        }
+    }
+
+    /// Whenever the mouse is unplugged, a button plays its old macro or key sequence, the new one, or
+    /// nothing: never a mixture.
+    #[test]
+    fn unplugging_half_way_leaves_nothing_half_written_in_use() {
+        let with = |keys: [u16; 3], mods: u8| {
+            let mut c = Config::default();
+            let press = |k| [ev(true, Kind::Key, k, 30), ev(false, Kind::Key, k, 30)];
+            c.macros = vec![recorded(2, "Combo", keys.into_iter().flat_map(press).collect())];
+            c.buttons.insert("5".into(), Action::Macro { slot: 2, repeat: 1 });
+            c.buttons.insert("6".into(), Action::Key { mods, key: keys[0] });
+            c
+        };
+        let (old, new) = (with([4, 5, 6], 3), with([7, 8, 9], 5));
+        for n in 0.. {
+            let mut m = Mouse(Fake {
+                unplug_after: Some(n),
+                ..holding(&old)
+            });
+            let result = m.apply(&old, &new);
+            let now = model::decode(&m.0.mem);
+            for (id, action) in &now.buttons {
+                let known = [&old.buttons[id], &new.buttons[id], &Action::Disable];
+                assert!(
+                    known.contains(&action),
+                    "button {id} after {n} writes: {action:?}"
+                );
+            }
+            if now.buttons["5"] != Action::Disable {
+                assert!(
+                    [&old.macros, &new.macros].contains(&&now.macros),
+                    "macro in use after {n} writes"
+                );
+            }
+            if result.is_ok() {
+                assert_eq!(now, new);
+                assert!(n > 10, "several reports for the macro alone");
+                break;
+            }
         }
     }
 
@@ -355,7 +399,6 @@ mod tests {
     #[test]
     #[ignore = "writes to the real mouse, then restores it"]
     fn real_mouse_write_and_restore() {
-        use crate::model::{Action, Event, Kind, Macro};
         let mut m = Mouse(Hidraw::open().unwrap().0);
         let mem = m.memory().unwrap();
         let original = model::decode(&mem);
@@ -370,26 +413,11 @@ mod tests {
             2
         };
         c.dpi.count = if c.dpi.count == 5 { 4 } else { 5 };
-        c.macros.push(Macro {
-            slot,
-            name: "Test é".into(),
-            events: vec![
-                Event {
-                    down: true,
-                    kind: Kind::Key,
-                    code: 0x68,
-                    delay: 20,
-                },
-                Event {
-                    down: false,
-                    kind: Kind::Key,
-                    code: 0x68,
-                    delay: 3,
-                },
-            ],
-        });
+        let events = vec![ev(true, Kind::Key, 0x68, 20), ev(false, Kind::Key, 0x68, 3)];
+        c.macros.push(recorded(slot, "Test é", events));
         c.macros.sort_by_key(|x| x.slot);
         c.buttons.insert("12".into(), Action::Macro { slot, repeat: 2 });
+        c.buttons.insert("11".into(), Action::Key { mods: 3, key: 0x69 });
         let writes = model::changes(&c, &mem).unwrap();
         // The actual bytes of every area about to change, even where `memory` does not look.
         let mut before = Vec::new();
@@ -401,12 +429,20 @@ mod tests {
                 data: real[w.addr..].to_vec(),
             });
         }
-        let result = m.apply(&original, &c);
+        // The macro and the keys once more, now that buttons play them.
+        let mut edited = c.clone();
+        let test = edited.macros.iter_mut().find(|x| x.slot == slot).unwrap();
+        test.events[0].delay = 40;
+        edited
+            .buttons
+            .insert("11".into(), Action::Key { mods: 3, key: 0x6a });
+        let steps = [(&original, &c), (&c, &edited), (&edited, &original)];
+        let result: Result<Vec<Config>> = steps.iter().map(|(from, to)| m.apply(from, to)).collect();
         for w in before.iter().rev() {
             m.write(w).unwrap();
         }
         assert_eq!(model::decode(&m.memory().unwrap()), original, "restored");
-        assert_eq!(result.unwrap(), c);
-        println!("{} areas written, read back and restored", writes.len());
+        assert_eq!(result.unwrap(), [c, edited, original]);
+        println!("Written, read back and restored.");
     }
 }

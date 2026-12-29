@@ -1,28 +1,33 @@
 import { PREVIEW, api } from './api.ts';
 import { h, icon } from './dom.ts';
 import { type Text, getLanguage, t } from './i18n.ts';
-import { type Status, problem } from './model.ts';
+import type { Status } from './model.ts';
 import { buttonsPage, stopCapture } from './pages/buttons.ts';
 import { lightPage } from './pages/light.ts';
 import { macrosPage, newMacro } from './pages/macros.ts';
 import { performancePage } from './pages/performance.ts';
-import { profilesPage, refreshProfiles } from './pages/profiles.ts';
-import { settingsPage } from './pages/settings.ts';
+import { profilesPage } from './pages/profiles.ts';
+import { describeMouse, settingsPage } from './pages/settings.ts';
 import { stopRecording } from './recorder.ts';
 import {
   type Page,
-  applyLanguage,
   errorText,
   fail,
   load,
+  loadPreferences,
+  loadProfiles,
   pending,
+  refusal,
   render,
+  savePreferences,
   send,
   setPressed,
+  startFrom,
   state,
+  unsaved,
   view,
 } from './state.ts';
-import { toast } from './ui.ts';
+import { ask, mayDrop, toast } from './ui.ts';
 
 const POLL = 10_000;
 const PAGES: [Page, Text, string][] = [
@@ -39,17 +44,20 @@ function go(page: Page): void {
   stopRecording();
   state.page = page;
   render();
-  if (page === 'profiles') void refreshProfiles();
+  if (page === 'profiles') void loadProfiles();
 }
 
 // ---------------------------------------------------------------- drawing
 
 let drawn: Page | null = null;
+/** The key of the control that had the focus before the page became inert. */
+let waitingFocus: string | undefined;
 
 function draw(): void {
   stopCapture();
   const scroll = root.querySelector('main')?.scrollTop ?? 0;
-  const focus = (document.activeElement as HTMLElement | null)?.dataset['key'];
+  const focus = (document.activeElement as HTMLElement | null)?.dataset['key'] ?? waitingFocus;
+  waitingFocus = state.busy ? focus : undefined;
   document.documentElement.lang = getLanguage();
   const main = h('main', { inert: Boolean(state.busy) }, content());
   root.replaceChildren(sidebar(), main, h('div', { id: 'bar' }));
@@ -135,6 +143,8 @@ function drawBattery(): void {
   const box = document.getElementById('battery');
   if (!box) return;
   const { status, preferences } = state;
+  const line = document.getElementById('mouse-state');
+  if (line) line.textContent = describeMouse();
   const level = status?.connected ? status.battery : null;
   const cells = Array.from({ length: 10 }, (_, i) => h('i', { class: level !== null && level > i * 10 && 'on' }));
   const meter =
@@ -155,8 +165,32 @@ function drawBattery(): void {
   );
 }
 
+let reported = false;
+/** Tells the Rust side whether quitting would lose changes. */
+function reportUnsaved(): void {
+  if (unsaved() === reported) return;
+  reported = !reported;
+  api.setUnsaved(reported);
+}
+
+/** Other models have the same USB ids, and nothing tells them apart: asks the first time. */
+async function isM913(): Promise<boolean> {
+  if (state.preferences.model_confirmed) return true;
+  const question = {
+    title: t('Is your mouse a Redragon M913?'),
+    text: t(
+      'Other models look the same to this program, and the settings of an M913 could upset them. Check the name on the box or under the mouse.',
+    ),
+    confirm: t('Yes, an M913'),
+  };
+  if ((await ask(question)) === null) return false;
+  await savePreferences({ model_confirmed: true });
+  return true;
+}
+
 /** The bar that says what is not in the mouse yet. */
 function drawBar(): void {
+  reportUnsaved();
   const bar = document.getElementById('bar');
   if (!bar) return;
   const changes = pending();
@@ -166,17 +200,18 @@ function drawBar(): void {
     bar.replaceChildren();
     return;
   }
-  const error = problem(state.draft);
+  const error = refusal();
   const some = changes.slice(0, 4).join(', ');
   const detail = changes.length > 4 ? t('{list} and {n} more', { list: some, n: changes.length - 4 }) : some;
-  const undo = (): void => {
+  const discard = async (): Promise<void> => {
     stopRecording();
-    state.draft = structuredClone(state.device);
+    if (!(await mayDrop(t('Discard the changes?'), t('Discard'))) || !state.device) return;
+    startFrom(state.device);
     render();
   };
-  const confirm = (): void => {
+  const confirm = async (): Promise<void> => {
     stopRecording();
-    void send();
+    if (await isM913()) await send();
   };
   bar.replaceChildren(
     h(
@@ -185,10 +220,10 @@ function drawBar(): void {
       h('b', {}, changes.length === 1 ? t('1 change to send') : t('{n} changes to send', { n: changes.length })),
       h('span', { class: error ? 'error' : 'muted' }, error ?? detail),
     ),
-    h('button', { class: 'btn', 'data-key': 'undo', onclick: undo }, t('Undo')),
+    h('button', { class: 'btn', 'data-key': 'discard', onclick: () => void discard() }, t('Discard')),
     h(
       'button',
-      { class: 'btn primary', 'data-key': 'send', disabled: Boolean(error), onclick: confirm },
+      { class: 'btn primary', 'data-key': 'send', disabled: Boolean(error), onclick: () => void confirm() },
       t(state.busy ?? 'Send to the mouse'),
     ),
   );
@@ -205,7 +240,18 @@ function onStatus(status: Status): void {
 function watchPointer(): void {
   const options = { capture: true };
   addEventListener('pointerdown', () => setPressed(true), options);
-  for (const name of ['pointerup', 'pointercancel', 'blur']) addEventListener(name, () => setPressed(false), options);
+  for (const name of ['pointerup', 'pointercancel']) addEventListener(name, () => setPressed(false), options);
+  // Without `capture`, only when the window itself loses the focus: a field loses it in the middle of
+  // the click that leaves it.
+  addEventListener('blur', () => setPressed(false));
+}
+
+/** Quitting from the menu of the icon, or by closing the window without that icon. */
+async function quit(): Promise<void> {
+  if (await mayDrop(t('Quit OpenRedMouse?'), t('Quit'))) return api.quit();
+  // The Rust side quits without a question the second time, unless told again.
+  reported = false;
+  reportUnsaved();
 }
 
 async function start(): Promise<void> {
@@ -217,14 +263,10 @@ async function start(): Promise<void> {
   addEventListener('contextmenu', (e) => {
     if (!(e.target as Element).closest('input')) e.preventDefault();
   });
-  try {
-    state.preferences = await api.preferences();
-    applyLanguage();
-  } catch (e) {
-    fail(e);
-  }
+  await loadPreferences();
   await load(true);
   api.onStatus(onStatus);
+  api.onQuit(() => void quit());
   const poll = (): Promise<void> => api.status().then(onStatus, fail);
   await poll();
   setInterval(() => document.visibilityState === 'visible' && void poll(), POLL);

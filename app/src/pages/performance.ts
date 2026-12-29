@@ -1,8 +1,8 @@
 import { h } from '../dom.ts';
 import { type Text, t } from '../i18n.ts';
-import { type Config, clamp, dpiFromSlider, sliderFromDpi } from '../model.ts';
+import { type Config, dpiFromSlider, sliderFromDpi } from '../model.ts';
 import { edit } from '../state.ts';
-import { choice, header, reloadButton, slider } from '../ui.ts';
+import { choice, header, numberField, reloadButton, slider } from '../ui.ts';
 
 const RATES: [number, Text][] = [
   [125, 'Saves battery'],
@@ -99,16 +99,15 @@ function level(dpi: number, i: number, used: boolean): HTMLElement {
     edit((d) => {
       d.dpi.levels[i] = value;
     }, redraw);
-  const field = h('input', {
-    type: 'number',
+  const field = numberField({
+    key: `dpi-${i}`,
+    label: `${label}, DPI`,
     min: 100,
     max: 16000,
     step: 100,
     value: dpi,
-    'data-key': `dpi-${i}`,
-    'aria-label': `${label}, DPI`,
+    change: (value) => set(Math.round(value / 100) * 100, true),
   });
-  field.addEventListener('change', () => set(clamp(Number(field.value) / 100, 1, 160) * 100, true));
   return h(
     'div',
     { class: `level${used ? '' : ' dim'}` },

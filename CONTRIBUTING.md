@@ -6,9 +6,12 @@
 |---|---|
 | `pnpm run preview` | the page at <http://127.0.0.1:8913>, with a fake mouse |
 | `pnpm tauri dev` | the program (run `pnpm run ui` first) |
-| `pnpm test` | all the tests; none needs a mouse |
+| `pnpm test` | the tests of the logic, on both sides; none needs a mouse |
+| `pnpm run test:screens` | the tests of the page in WebKitGTK, with a fake mouse; opens a window |
 | `pnpm run format` and `cargo fmt` | formatting |
-| `cargo clippy --all-targets -- -D warnings` | lints (from `src-tauri/`) |
+| `cargo clippy --all-targets -- -D warnings` | lints (from `src-tauri/`, run `pnpm run ui` first) |
+
+The screens are tested through `WebKitWebDriver`, from the `webkitgtk-6.0` package on Arch and `webkit2gtk-driver` on Debian and Ubuntu.
 
 One more test changes settings of a real mouse, reads them back, then restores the original bytes:
 
@@ -27,12 +30,12 @@ cargo test --manifest-path src-tauri/Cargo.toml real_mouse -- --ignored --nocapt
 ## Rules worth knowing
 
 - The mouse acknowledges writes it ignores: always read back.
-- Writes are ordered so that unplugging half-way never leaves the mouse without a left click. `plan` in `model.rs` explains how.
-- Values the program does not understand are left alone.
+- Writes are ordered so that unplugging half-way never leaves the mouse without a left click, nor a button playing a half-written macro. `plan` in `model.rs` explains how.
+- Values the program does not understand are left alone, macros included.
 - Texts of the interface go through `t()`. TypeScript rejects a text without its French version.
 
 ## Release
 
-1. Set the version in `package.json`, `src-tauri/Cargo.toml` and `packaging/aur/PKGBUILD`, and update `CHANGELOG.md`.
+1. Set the version in `package.json`, `src-tauri/Cargo.toml` and `packaging/aur/PKGBUILD`, and update `CHANGELOG.md`. Then run `cargo update --workspace --manifest-path src-tauri/Cargo.toml`: the builds refuse a `Cargo.lock` with the old version.
 2. Push a tag such as `v0.1.0`. GitHub Actions builds the packages into a draft release; check it, then publish it.
 3. In `packaging/aur`, run `updpkgsums` and `makepkg --printsrcinfo > .SRCINFO`, then push `PKGBUILD` and `.SRCINFO` to the AUR.

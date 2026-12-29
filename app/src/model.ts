@@ -24,6 +24,8 @@ export interface Macro {
   slot: number;
   name: string;
   events: Step[];
+  /** The bytes of a macro this program cannot read. It has no steps then, and stays as it is. */
+  raw?: number[];
 }
 export type LightMode = 'off' | 'steady' | 'breathing' | 'neon';
 
@@ -67,6 +69,8 @@ export interface Preferences {
   layout: '' | 'azerty' | 'qwerty';
   low_battery: number;
   tray: boolean;
+  /** The user said that the mouse is an M913: other models have the same USB ids. */
+  model_confirmed: boolean;
   autostart: boolean;
   /** What "auto" stands for; decided by the Rust side. */
   system_language: 'en' | 'fr';
@@ -133,8 +137,11 @@ export const dpiFromSlider = (p: number): number =>
   Math.min(16000, Math.max(100, Math.round((100 * 160 ** (p / 1000)) / 100) * 100));
 export const sliderFromDpi = (dpi: number): number => Math.round((Math.log(dpi / 100) / Math.log(160)) * 1000);
 
-/** What prevents sending, if anything. The Rust side checks everything again. */
-export function problem(c: Config): string | null {
+/**
+ * What prevents sending, if anything. A macro that one of the `kept` settings holds, in the mouse or in
+ * a backup, is left alone: it was made elsewhere, and refusing it would block every other change.
+ */
+export function problem(c: Config, ...kept: (Config | null)[]): string | null {
   if (!Object.values(c.buttons).some((a) => a.type === 'mouse' && a.button === 1))
     return t('Keep at least one button on “Left click”.');
   for (const [id, a] of Object.entries(c.buttons)) {
@@ -143,7 +150,9 @@ export function problem(c: Config): string | null {
     if (n === 0) return t('{button}: choose a key.', { button: buttonName(id) });
     if (n > 3) return t('{button}: 3 keys at most, modifiers included.', { button: buttonName(id) });
   }
+  const known = new Set(kept.flatMap((k) => k?.macros.map(stable) ?? []));
   for (const m of c.macros) {
+    if (m.raw || known.has(stable(m))) continue;
     if (!m.name.trim()) return t('A macro has no name.');
     if (!m.events.length) return t('Macro “{name}”: add at least one step.', { name: m.name });
     if (unreleased(m.events).length) return t('Macro “{name}”: a key is never released.', { name: m.name });

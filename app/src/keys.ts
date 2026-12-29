@@ -93,7 +93,7 @@ const FIXED: Record<number, Text> = {
   0x49: 'Insert',
   0x4a: 'Home',
   0x4b: 'Page Up',
-  0x4c: 'Delete',
+  0x4c: 'Del',
   0x4d: 'End',
   0x4e: 'Page Down',
   0x53: 'Num Lock',
