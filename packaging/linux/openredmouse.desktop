@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=OpenRedMouse
+GenericName=Mouse configuration
+GenericName[fr]=Configuration de souris
+Comment=Configure the Redragon M913 mouse
+Comment[fr]=Configurer la souris Redragon M913
+Exec=openredmouse
+Icon=openredmouse
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=redragon;m913;mouse;souris;macro;dpi;battery;batterie;
+StartupWMClass=openredmouse

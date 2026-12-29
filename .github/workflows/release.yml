@@ -1,0 +1,31 @@
+# Pushing a tag such as v0.1.0 builds the .deb, .rpm and AppImage into a draft release.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-22.04 # oldest supported image, so the AppImage runs on more distributions
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf file rpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check that the tag matches the version
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - run: pnpm run ui && pnpm run test:ui
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: pnpm tauri build --bundles deb,rpm,appimage
+      - name: Create the draft release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          mkdir out
+          find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} out/ \;
+          cp packaging/linux/70-openredmouse.rules out/
+          (cd out && sha256sum * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --draft --generate-notes out/*
