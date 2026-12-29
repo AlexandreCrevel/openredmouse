@@ -35,7 +35,13 @@ git clone https://github.com/AlexandreCrevel/openredmouse && cd openredmouse/pac
 
 ### Debian, Ubuntu, Fedora, openSUSE
 
-Download the `.deb` or `.rpm` from the [releases](https://github.com/AlexandreCrevel/openredmouse/releases), then open it with your software manager.
+Download the `.deb` or `.rpm` from the [releases](https://github.com/AlexandreCrevel/openredmouse/releases), then open it with your software manager. The `.deb` needs Debian 12, Ubuntu 22.04 or later.
+
+openSUSE refuses the `.rpm` by default because it is not signed. In the folder of the download:
+
+```bash
+sudo zypper install --allow-unsigned-rpm ./openredmouse-*.rpm
+```
 
 ### AppImage
 

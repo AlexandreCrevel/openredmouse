@@ -1,0 +1,59 @@
+# Installs the packages on the distributions named in the README and opens the window there, without a
+# mouse. Every release goes through this before its draft. To run it again on a release built in the
+# last day: gh workflow run install.yml -f run=<id of its Release run>
+name: Install
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      run: { description: Id of the Release run that built the packages, required: true }
+permissions:
+  actions: read
+jobs:
+  install:
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - debian:12 # the README names it as the oldest that works, like Ubuntu 22.04
+          - debian:stable
+          - ubuntu:22.04
+          - ubuntu:24.04
+          - ubuntu:latest
+          - fedora:latest
+          - opensuse/leap:latest
+          - opensuse/tumbleweed:latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: release, run-id: '${{ inputs.run || github.run_id }}', github-token: '${{ github.token }}' }
+      - name: Install the package, then a screen for its window
+        run: |
+          # --recommends: the openSUSE images leave these packages out, desktops do not.
+          case ${{ matrix.image }} in
+            debian* | ubuntu*) apt-get update; add='apt-get install -y' type=deb screen=xvfb ;;
+            fedora*) add='dnf install -y' type=rpm screen=xorg-x11-server-Xvfb ;;
+            opensuse*) add='zypper -n install --recommends --allow-unsigned-rpm' type=rpm screen=xorg-x11-server-Xvfb ;;
+          esac
+          $add ./*.$type
+          openredmouse --version
+          openredmouse --check 2>&1 | grep 'No M913 found'
+          command -v notify-send
+          ls /usr/lib/udev/rules.d/70-openredmouse.rules
+          $add $screen
+      - name: Open the window
+        run: |
+          mkdir screen
+          Xvfb :9 -screen 0 1280x900x24 -fbdir screen &
+          until [ -S /tmp/.X11-unix/X9 ]; do sleep 1; done
+          DISPLAY=:9 openredmouse 2> log &
+          for i in $(seq 30); do
+            sleep 1
+            # The page has the answer of the program, and its red is on the screen.
+            grep 'page buttons.* 0 changes$' log && LC_ALL=C grep -qaP '\x55\x4b\xff' screen/Xvfb_screen0 && exit
+          done
+          cat log
+          exit 1
