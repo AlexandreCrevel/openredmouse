@@ -38,4 +38,4 @@ cargo test --manifest-path src-tauri/Cargo.toml real_mouse -- --ignored --nocapt
 
 1. Set the version in `package.json`, `src-tauri/Cargo.toml` and `packaging/aur/PKGBUILD`, and update `CHANGELOG.md`. Then run `cargo update --workspace --manifest-path src-tauri/Cargo.toml`: the builds refuse a `Cargo.lock` with the old version.
 2. Push a tag such as `v0.1.0`. GitHub Actions builds the packages, tries them on the distributions named in the README, then puts them in a draft release; check it, then publish it.
-3. In `packaging/aur`, run `updpkgsums` and `makepkg --printsrcinfo > .SRCINFO`, then push `PKGBUILD` and `.SRCINFO` to the AUR.
+3. In `packaging/aur`, run `updpkgsums` and `makepkg --printsrcinfo > .SRCINFO`, then push `PKGBUILD`, `.SRCINFO` and `LICENSE` to the AUR.

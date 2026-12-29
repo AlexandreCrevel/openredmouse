@@ -14,22 +14,23 @@ options=('!lto' '!debug')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('9dd3e1806abc287ae906b31d03e5e1fc9f95834967f204b09dc751cbaac0370e')
 
+# pm_on_fail: use the pnpm of the system, not the exact version that package.json names.
 prepare() {
   cd "$pkgname-$pkgver"
-  export RUSTUP_TOOLCHAIN=stable
+  export RUSTUP_TOOLCHAIN=stable pnpm_config_pm_on_fail=ignore
   pnpm install --frozen-lockfile
-  cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target "$(rustc -vV | sed -n 's/host: //p')"
+  cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target host-tuple
 }
 
 build() {
   cd "$pkgname-$pkgver"
-  export RUSTUP_TOOLCHAIN=stable
+  export RUSTUP_TOOLCHAIN=stable pnpm_config_pm_on_fail=ignore
   pnpm run build -- --locked --offline
 }
 
 check() {
   cd "$pkgname-$pkgver"
-  export RUSTUP_TOOLCHAIN=stable
+  export RUSTUP_TOOLCHAIN=stable pnpm_config_pm_on_fail=ignore
   pnpm run test:ui
   cargo test --locked --offline --manifest-path src-tauri/Cargo.toml
 }
