@@ -27,9 +27,12 @@ jobs:
           - fedora:latest
           - opensuse/leap:latest
           - opensuse/tumbleweed:latest
+          - archlinux:latest # EndeavourOS has no image, and uses these packages
+          - manjarolinux/base:latest
+          - cachyos/cachyos:latest
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: release, run-id: '${{ inputs.run || github.run_id }}', github-token: '${{ github.token }}' }
+        with: { merge-multiple: true, run-id: '${{ inputs.run || github.run_id }}', github-token: '${{ github.token }}' }
       - name: Install the package, then a screen for its window
         run: |
           # --recommends: the openSUSE images leave these packages out, desktops do not.
@@ -37,8 +40,10 @@ jobs:
             debian* | ubuntu*) apt-get update; add='apt-get install -y' type=deb screen=xvfb ;;
             fedora*) add='dnf install -y' type=rpm screen=xorg-x11-server-Xvfb ;;
             opensuse*) add='zypper -n install --recommends --allow-unsigned-rpm' type=rpm screen=xorg-x11-server-Xvfb ;;
+            # libnotify is an optional dependency there.
+            *) pacman -Syu --noconfirm libnotify; add='pacman -S --noconfirm' file='pacman -U --noconfirm' type=pkg.tar.zst screen=xorg-server-xvfb ;;
           esac
-          $add ./*.$type
+          ${file:-$add} ./*.$type
           openredmouse --version
           openredmouse --check 2>&1 | grep 'No M913 found'
           command -v notify-send

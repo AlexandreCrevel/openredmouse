@@ -27,11 +27,13 @@ Settings are stored in the mouse, so they work on any computer. The interface is
 
 ### Arch Linux, CachyOS, Manjaro, EndeavourOS
 
-The package is not on the AUR yet. Build and install it from this repository:
+Download the `.pkg.tar.zst` from the [releases](https://github.com/AlexandreCrevel/openredmouse/releases). In the folder of the download:
 
 ```bash
-git clone https://github.com/AlexandreCrevel/openredmouse && cd openredmouse/packaging/aur && makepkg -si
+sudo pacman -U ./openredmouse-*.pkg.tar.zst
 ```
+
+To build it yourself, run `makepkg -si` in `packaging/aur`.
 
 ### Debian, Ubuntu, Fedora, openSUSE
 
