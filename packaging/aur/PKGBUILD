@@ -12,7 +12,7 @@ makedepends=('cargo' 'nodejs' 'pnpm')
 # makepkg's LTO flags do not mix with the C objects of Rust crates.
 options=('!lto' '!debug')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('7811acc36f53d2aa426887ea92ffa29fb39fd8d97d91fa0b69eea46fd532e6c3')
 
 prepare() {
   cd "$pkgname-$pkgver"

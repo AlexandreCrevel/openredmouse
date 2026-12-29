@@ -25,7 +25,7 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           mkdir out
-          find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} out/ \;
+          find src-tauri/target/release/bundle -type f \( -name 'openredmouse*.deb' -o -name 'openredmouse*.rpm' -o -name 'openredmouse*.AppImage' \) -exec cp {} out/ \;
           cp packaging/linux/70-openredmouse.rules out/
           (cd out && sha256sum * > SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" --draft --generate-notes out/*
