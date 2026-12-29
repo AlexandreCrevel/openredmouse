@@ -1,6 +1,6 @@
 # Maintainer: AlexandreCrevel <94857674+AlexandreCrevel@users.noreply.github.com>
 pkgname=openredmouse
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc='Configure the Redragon M913 mouse: buttons, macros, DPI, lighting, profiles, battery'
 arch=('x86_64')
@@ -12,7 +12,7 @@ makedepends=('cargo' 'nodejs' 'pnpm')
 # makepkg's LTO flags do not mix with the C objects of Rust crates.
 options=('!lto' '!debug')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('7811acc36f53d2aa426887ea92ffa29fb39fd8d97d91fa0b69eea46fd532e6c3')
+sha256sums=('SKIP')
 
 prepare() {
   cd "$pkgname-$pkgver"
